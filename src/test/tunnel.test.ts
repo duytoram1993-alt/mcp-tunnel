@@ -479,6 +479,97 @@ test("MCP stdio server exposes all 6 tools and completes Neon <-> DeepSeek hando
   }
 });
 
+test("--wait CLI exits 0 with the exact Markdown delta once the task leaves running_support", async () => {
+  const ws = await makeTempDir("tunnel-wait-ws-");
+  const globalDir = await makeTempDir("tunnel-wait-global-");
+  const entry = path.resolve(import.meta.dirname, "..", "index.js");
+  const model = "opencode/deepseek-v4.1-flash-free";
+  let child: ReturnType<typeof spawn> | undefined;
+
+  try {
+    const store = new TunnelStore(makeConfig(globalDir, "/bin/true"));
+    const task = await store.createTask({
+      workspace: ws,
+      title: "Wait mode",
+      content: "### Goal\n- Wait for support",
+    });
+
+    await store.updateTask(task.taskId, ws, (s) => ({
+      ...s,
+      status: "running_support",
+      activeRun: {
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        model,
+        round: s.round,
+        mdSizeBeforeRun: s.lastReadOffsetByRole.neon,
+      },
+    }));
+
+    const proc = spawn(
+      process.execPath,
+      [entry, "--wait", task.taskId, "--workspace", ws, "--timeout", "10"],
+      {
+        env: { ...process.env, TUNNEL_GLOBAL_DIR: globalDir },
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+    child = proc;
+
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+    proc.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+    const exited = new Promise<number | null>((resolve) =>
+      proc.on("exit", resolve)
+    );
+
+    // Let --wait attach to the state file before the task leaves running_support.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const block = formatTurnBlock({
+      round: 1,
+      from: "deepseek",
+      to: "neon",
+      status: "ok",
+      modelUsed: model,
+      body: "### Summary\n- Wait mode result.",
+    });
+    await appendMarkdownTurn(task.mdPath, block);
+
+    await store.updateTask(task.taskId, ws, (s) => ({
+      ...s,
+      status: "waiting_review",
+      lastModelUsed: model,
+      lastAck: {
+        by: "deepseek",
+        at: new Date().toISOString(),
+        round: s.round,
+        summary: "wait mode",
+        autoAck: false,
+        modelUsed: model,
+      },
+    }));
+
+    const exitCode = await exited;
+    assert.equal(exitCode, 0, stderr);
+
+    const payload = JSON.parse(stdout.trim()) as {
+      ready: boolean;
+      status: string;
+      delta_markdown: string;
+    };
+    assert.equal(payload.ready, true);
+    assert.equal(payload.status, "waiting_review");
+    assert.equal(payload.delta_markdown, `\n${block}`);
+    assert.doesNotMatch(payload.delta_markdown, /Wait for support/);
+  } finally {
+    child?.kill();
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
 interface StickyScenario {
   ws: string;
   config: TunnelConfig;
