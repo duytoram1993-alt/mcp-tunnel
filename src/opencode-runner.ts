@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -54,12 +54,27 @@ export interface ParsedOpencodeRun {
   assistantText: string;
   errorMessages: string[];
   stderr: string;
+  lastContextTokens?: number;
+}
+
+function buildSpawnEnv(opencodeBin: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    PATH: [
+      path.dirname(opencodeBin),
+      path.dirname(process.execPath),
+      process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+    ]
+      .filter(Boolean)
+      .join(":"),
+  };
 }
 
 export function extractJsonEventInfo(line: string): {
   sessionId?: string;
   textChunk?: string;
   errorMessage?: string;
+  contextTokens?: number;
 } {
   const trimmed = line.trim();
   if (!trimmed.startsWith("{")) return {};
@@ -111,29 +126,52 @@ export function extractJsonEventInfo(line: string): {
       }
     }
 
-    return { sessionId, textChunk, errorMessage };
+    let contextTokens: number | undefined;
+    if (obj.type === "step_finish" && part) {
+      const tokens =
+        part.tokens && typeof part.tokens === "object"
+          ? (part.tokens as Record<string, unknown>)
+          : undefined;
+      if (tokens) {
+        const cache =
+          tokens.cache && typeof tokens.cache === "object"
+            ? (tokens.cache as Record<string, unknown>)
+            : undefined;
+        const num = (value: unknown) =>
+          typeof value === "number" && Number.isFinite(value) ? value : 0;
+        contextTokens =
+          num(tokens.input) +
+          num(tokens.output) +
+          num(tokens.reasoning) +
+          num(cache?.read) +
+          num(cache?.write);
+      }
+    }
+
+    return { sessionId, textChunk, errorMessage, contextTokens };
   } catch {
     return {};
   }
 }
 
 export function buildDeepseekPrompt(task: TaskState, note?: string): string {
-  const noteLine = note?.trim() ? `\nGhi chú thêm từ Neon: ${note.trim()}\n` : "";
+  const noteLine = note?.trim() ? `\nAdditional note from Neon: ${note.trim()}\n` : "";
   return [
-    `Bạn đang làm việc ở vai trò Support (DeepSeek) trong mcp-tunnel cho task "${task.taskId}" (Round ${task.round}).`,
+    `You are the Support agent (DeepSeek) in mcp-tunnel for task "${task.taskId}" (Round ${task.round}).`,
     `Workspace: ${task.workspace}`,
-    `File Markdown trao đổi: ${task.mdPath}`,
+    `Markdown handoff file: ${task.mdPath}`,
     noteLine,
-    `Quy trình BẮT BUỘC (làm đúng thứ tự):`,
-    `1. Gọi MCP tool \`tunnel_read_task\` với task_id="${task.taskId}", workspace="${task.workspace}" (hoặc đọc trực tiếp file ${task.mdPath}) để xem yêu cầu Round ${task.round} từ Neon.`,
-    `2. Thực hiện đúng yêu cầu trong workspace và chạy kiểm chứng (build/test/lint nếu có).`,
-    `3. Gọi MCP tool \`tunnel_append_md\` với task_id="${task.taskId}", workspace="${task.workspace}" để viết nối báo cáo ngắn gọn (ưu tiên bằng chứng) theo 4 mục:`,
-    `   - ### Tóm tắt kết quả`,
-    `   - ### File đã thay đổi`,
-    `   - ### Kiểm chứng đã chạy`,
-    `   - ### Điểm cần Neon kiểm tra`,
-    `4. Sau khi viết nối xong, BẮT BUỘC gọi MCP tool \`tunnel_send_ok\` với task_id="${task.taskId}", workspace="${task.workspace}", summary="<tóm tắt 1 dòng>" để báo Neon kiểm tra.`,
-    `Không sửa nội dung các vòng trước trong file .md; chỉ viết nối phần của bạn.`,
+    `MANDATORY procedure (in order):`,
+    `1. Call MCP tool \`tunnel_read_task\` with task_id="${task.taskId}", workspace="${task.workspace}" (or read ${task.mdPath} directly) to see Neon's Round ${task.round} request.`,
+    `2. Implement the request in the workspace and run verification (build/test/lint where available).`,
+    `3. Call MCP tool \`tunnel_append_md\` with task_id="${task.taskId}", workspace="${task.workspace}" to append a concise, evidence-first report using exactly these 4 sections:`,
+    `   - ### Summary`,
+    `   - ### Changed Files`,
+    `   - ### Verification`,
+    `   - ### Review Notes`,
+    `4. After appending, you MUST call MCP tool \`tunnel_send_ok\` with task_id="${task.taskId}", workspace="${task.workspace}", summary="<one-line summary>" so Neon can review.`,
+    `Write all Markdown reports and \`summary\` values strictly in concise English.`,
+    `Do not modify earlier rounds in the .md file; append your own section only.`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -335,9 +373,41 @@ export class OpencodeRunner {
         liveState.lastAck?.by === "deepseek" &&
         liveState.lastAck?.round === task.round;
 
+      const contextTokens = result.lastContextTokens;
+      const contextUsagePct =
+        contextTokens !== undefined
+          ? Math.round((contextTokens / this.config.contextLimit) * 1000) / 10
+          : undefined;
+      const compactSessionId = result.sessionId ?? liveState.sessionId;
+      const shouldCompact =
+        contextTokens !== undefined &&
+        Boolean(compactSessionId) &&
+        contextTokens >=
+          Math.floor(this.config.contextLimit * this.config.compactThreshold);
+      const compactedAt = shouldCompact ? new Date().toISOString() : undefined;
+
+      const contextFields =
+        contextTokens !== undefined
+          ? {
+              lastContextTokens: contextTokens,
+              lastContextUsagePct: contextUsagePct,
+              compactionTriggered: shouldCompact,
+              ...(shouldCompact ? { lastCompactedAt: compactedAt } : {}),
+            }
+          : {};
+      const ackContextFields =
+        contextTokens !== undefined
+          ? {
+              contextTokens,
+              contextUsagePct,
+              compactionTriggered: shouldCompact,
+            }
+          : {};
+
       if (ackedByDeepseek) {
         await this.store.updateTask(task.taskId, task.workspace, (s) => ({
           ...s,
+          ...contextFields,
           sessionId: result.sessionId ?? s.sessionId,
           lastModelUsed: model,
           fallbackReason,
@@ -347,9 +417,13 @@ export class OpencodeRunner {
                 ...s.lastAck,
                 modelUsed: model,
                 fallbackReason,
+                ...ackContextFields,
               }
             : s.lastAck,
         }));
+        if (shouldCompact && compactSessionId) {
+          void this.triggerSessionCompact(compactSessionId, task.logPath);
+        }
         return;
       }
 
@@ -383,13 +457,14 @@ export class OpencodeRunner {
             status: "ok_auto_captured",
             modelUsed: model,
             fallbackReason,
-            body: `_Lưu ý: DeepSeek không gọi \`tunnel_append_md\`, nội dung dưới đây được mcp-tunnel tự ghi nối từ phản hồi cuối._\n\n${result.assistantText.trim()}`,
+            body: `_Note: DeepSeek did not call \`tunnel_append_md\`; the content below was auto-captured by mcp-tunnel from the final response._\n\n${result.assistantText.trim()}`,
           });
           await appendMarkdownTurn(task.mdPath, autoBlock);
         }
 
         await this.store.updateTask(task.taskId, task.workspace, (s) => ({
           ...s,
+          ...contextFields,
           status: "waiting_review",
           sessionId: result.sessionId ?? s.sessionId,
           lastModelUsed: model,
@@ -405,8 +480,12 @@ export class OpencodeRunner {
             autoAck: true,
             modelUsed: model,
             fallbackReason,
+            ...ackContextFields,
           },
         }));
+        if (shouldCompact && compactSessionId) {
+          void this.triggerSessionCompact(compactSessionId, task.logPath);
+        }
         return;
       } else {
         lastFailure =
@@ -450,20 +529,9 @@ export class OpencodeRunner {
     const logStream = fs.createWriteStream(params.task.logPath, { flags: "a" });
 
     return new Promise((resolve) => {
-      const env = {
-        ...process.env,
-        PATH: [
-          path.dirname(this.config.opencodeBin),
-          path.dirname(process.execPath),
-          process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
-        ]
-          .filter(Boolean)
-          .join(":"),
-      };
-
       const child = spawn(this.config.opencodeBin, args, {
         cwd: params.task.workspace,
-        env,
+        env: buildSpawnEnv(this.config.opencodeBin),
         stdio: ["ignore", "pipe", "pipe"],
       });
 
@@ -484,6 +552,7 @@ export class OpencodeRunner {
       let stdoutBuffer = "";
       let stderrText = "";
       let capturedSessionId: string | undefined;
+      let lastContextTokens: number | undefined;
       const textChunks: string[] = [];
       const errorMessages: string[] = [];
       let timedOut = false;
@@ -498,6 +567,9 @@ export class OpencodeRunner {
         }
         if (parsed.errorMessage) {
           errorMessages.push(parsed.errorMessage);
+        }
+        if (parsed.contextTokens !== undefined) {
+          lastContextTokens = parsed.contextTokens;
         }
       };
 
@@ -539,6 +611,7 @@ export class OpencodeRunner {
           assistantText: textChunks.join(""),
           errorMessages: [...errorMessages, err.message],
           stderr: stderrText,
+          lastContextTokens,
         });
       });
 
@@ -555,7 +628,74 @@ export class OpencodeRunner {
           assistantText: textChunks.join(""),
           errorMessages,
           stderr: stderrText,
+          lastContextTokens,
         });
+      });
+    });
+  }
+
+  public async triggerSessionCompact(
+    sessionId: string,
+    logPath?: string
+  ): Promise<boolean> {
+    if (!sessionId?.trim()) return false;
+
+    const args = [
+      "api",
+      "session.compact",
+      "--param",
+      `sessionID=${sessionId}`,
+      "-d",
+      "{}",
+    ];
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      let stderr = "";
+
+      const finish = (ok: boolean, detail: string) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (logPath) {
+          const line = `\n[COMPACT] session=${sessionId} ok=${ok} at=${new Date().toISOString()} ${detail}\n`;
+          void this.appendLog(logPath, line).catch(() => {});
+        }
+        resolve(ok);
+      };
+
+      let child: ChildProcess;
+      try {
+        child = spawn(this.config.opencodeBin, args, {
+          env: buildSpawnEnv(this.config.opencodeBin),
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      } catch (err) {
+        finish(false, `spawn-error: ${(err as Error).message}`);
+        return;
+      }
+
+      child.stdout?.resume();
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+
+      timer = setTimeout(() => {
+        child.kill("SIGTERM");
+        finish(false, "timeout after 15s");
+      }, 15_000);
+
+      child.on("error", (err) => {
+        finish(false, `spawn-error: ${err.message}`);
+      });
+
+      child.on("close", (code) => {
+        const trimmed = stderr.trim();
+        finish(
+          code === 0,
+          `exit=${code}${trimmed ? ` stderr=${trimmed.slice(0, 300)}` : ""}`
+        );
       });
     });
   }

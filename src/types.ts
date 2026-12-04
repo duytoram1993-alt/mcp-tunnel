@@ -15,6 +15,9 @@ export interface AckInfo {
   autoAck?: boolean;
   modelUsed?: string;
   fallbackReason?: string;
+  contextTokens?: number;
+  contextUsagePct?: number;
+  compactionTriggered?: boolean;
 }
 
 export interface ActiveRunInfo {
@@ -43,6 +46,10 @@ export interface TaskState {
   activeRun?: ActiveRunInfo;
   lastError?: string;
   verdict?: string;
+  lastContextTokens?: number;
+  lastContextUsagePct?: number;
+  lastCompactedAt?: string;
+  compactionTriggered?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -80,4 +87,6 @@ export interface TunnelConfig {
   turnTimeoutSec: number;
   opencodeBin: string;
   globalStateDir: string;
+  contextLimit: number;
+  compactThreshold: number;
 }

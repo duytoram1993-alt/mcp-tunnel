@@ -47,6 +47,8 @@ interface FileOverrides {
   defaultMaxRounds?: number;
   turnTimeoutSec?: number;
   opencodeBin?: string;
+  contextLimit?: number;
+  compactThreshold?: number;
 }
 
 function readFileOverrides(globalStateDir: string): FileOverrides {
@@ -111,6 +113,14 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
 
   const opencodeBin = fileCfg.opencodeBin || resolveOpencodeBin();
 
+  const contextLimit = Number(
+    process.env.TUNNEL_CONTEXT_LIMIT ?? fileCfg.contextLimit ?? 200000
+  );
+
+  const compactThreshold = Number(
+    process.env.TUNNEL_COMPACT_THRESHOLD ?? fileCfg.compactThreshold ?? 0.75
+  );
+
   return {
     role,
     modelChain,
@@ -126,5 +136,13 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
       : 300,
     opencodeBin,
     globalStateDir,
+    contextLimit:
+      Number.isFinite(contextLimit) && contextLimit > 0 ? contextLimit : 200000,
+    compactThreshold:
+      Number.isFinite(compactThreshold) &&
+      compactThreshold >= 0.1 &&
+      compactThreshold <= 0.99
+        ? compactThreshold
+        : 0.75,
   };
 }

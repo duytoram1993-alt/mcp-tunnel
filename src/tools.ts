@@ -315,6 +315,11 @@ export function registerTunnelTools(
             state.lastAck?.fallbackReason ?? state.fallbackReason,
           auto_ack: state.lastAck?.autoAck ?? false,
           summary: state.lastAck?.summary,
+          context_tokens: state.lastContextTokens,
+          context_limit: config.contextLimit,
+          context_usage_pct: state.lastContextUsagePct,
+          compaction_triggered:
+            state.lastAck?.compactionTriggered ?? state.compactionTriggered,
           md_path: state.mdPath,
           delta_truncated: truncated,
           delta_markdown: content,
@@ -381,15 +386,22 @@ export function registerTunnelTools(
   // 6. tunnel_manage_tasks
   server.tool(
     "tunnel_manage_tasks",
-    "Manage tunnel tasks and quota state: list tasks, inspect status, close a task, view quota cooldowns, or clear cooldowns.",
+    "Manage tunnel tasks and quota state: list tasks, inspect status, close a task, compact a task session, view quota cooldowns, or clear cooldowns.",
     {
       action: z
-        .enum(["list", "status", "close", "quota_status", "clear_cooldown"])
+        .enum([
+          "list",
+          "status",
+          "close",
+          "compact",
+          "quota_status",
+          "clear_cooldown",
+        ])
         .describe("Management action to perform."),
       task_id: z
         .string()
         .optional()
-        .describe("Required for 'status' and 'close'."),
+        .describe("Required for 'status', 'close', and 'compact'."),
       workspace: z.string().optional().describe("Optional workspace filter/path."),
       status_filter: z
         .enum(["draft", "running_support", "waiting_review", "closed", "error"])
@@ -456,12 +468,49 @@ export function registerTunnelTools(
               md_path: updated.mdPath,
             });
           }
+          case "compact": {
+            if (!args.task_id) {
+              return errText("task_id is required for action='compact'");
+            }
+            const task = await store.getTask(args.task_id, args.workspace);
+            if (!task.sessionId) {
+              return errText(
+                `Task "${task.taskId}" has no sessionId to compact yet.`
+              );
+            }
+            const compacted = await runner.triggerSessionCompact(
+              task.sessionId,
+              task.logPath
+            );
+            if (!compacted) {
+              return errText(
+                `Session compact failed for "${task.sessionId}"; see ${task.logPath}`
+              );
+            }
+            const updated = await store.updateTask(
+              task.taskId,
+              task.workspace,
+              (s) => ({
+                ...s,
+                lastCompactedAt: new Date().toISOString(),
+                compactionTriggered: true,
+              })
+            );
+            return okJson({
+              task_id: updated.taskId,
+              session_id: task.sessionId,
+              compacted: true,
+              last_compacted_at: updated.lastCompactedAt,
+            });
+          }
           case "quota_status": {
             const quota = await store.getQuotaState();
             return okJson({
               model_chain: config.modelChain,
               allow_paid_fallback: config.allowPaidFallback,
               free_cooldown_minutes: config.freeCooldownMinutes,
+              context_limit: config.contextLimit,
+              compact_threshold: config.compactThreshold,
               cooldowns: quota.cooldowns,
             });
           }

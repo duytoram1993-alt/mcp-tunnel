@@ -6,9 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { appendMarkdownTurn, formatTurnBlock, readMarkdownSlice } from "../markdown.js";
-import { detectQuotaError, extractJsonEventInfo, OpencodeRunner } from "../opencode-runner.js";
+import {
+  buildDeepseekPrompt,
+  detectQuotaError,
+  extractJsonEventInfo,
+  OpencodeRunner,
+} from "../opencode-runner.js";
 import { TunnelStore } from "../store.js";
-import type { TunnelConfig } from "../types.js";
+import type { TaskState, TunnelConfig } from "../types.js";
 
 async function makeTempDir(prefix: string): Promise<string> {
   return fsp.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -24,7 +29,22 @@ function makeConfig(globalStateDir: string, opencodeBin: string): TunnelConfig {
     turnTimeoutSec: 30,
     opencodeBin,
     globalStateDir,
+    contextLimit: 200_000,
+    compactThreshold: 0.75,
   };
+}
+
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs: number,
+  label: string
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
 }
 
 test("detectQuotaError matches quota/rate-limit errors and ignores code errors", () => {
@@ -48,6 +68,161 @@ test("extractJsonEventInfo parses OpenCode NDJSON session, text, and errors", ()
     JSON.stringify({ type: "error", error: { message: "429 rate limit exceeded" } })
   );
   assert.equal(e2.errorMessage, "429 rate limit exceeded");
+});
+
+test("extractJsonEventInfo parses step_finish token usage", () => {
+  const full = extractJsonEventInfo(
+    JSON.stringify({
+      type: "step_finish",
+      part: {
+        tokens: {
+          input: 1000,
+          output: 200,
+          reasoning: 50,
+          cache: { read: 500, write: 250 },
+        },
+      },
+    })
+  );
+  assert.equal(full.contextTokens, 2000);
+
+  const partial = extractJsonEventInfo(
+    JSON.stringify({
+      type: "step_finish",
+      part: { tokens: { input: 10, output: 5 } },
+    })
+  );
+  assert.equal(partial.contextTokens, 15);
+
+  const notStep = extractJsonEventInfo(
+    JSON.stringify({ type: "text", part: { text: "hello" } })
+  );
+  assert.equal(notStep.contextTokens, undefined);
+});
+
+test("buildDeepseekPrompt is English-only and requires concise English reports", () => {
+  const task = {
+    taskId: "20261204-1601-test",
+    round: 1,
+    workspace: "/tmp/workspace",
+    mdPath: "/tmp/workspace/.tunnel/20261204-1601-test.md",
+  } as TaskState;
+
+  const prompt = buildDeepseekPrompt(task, "Focus on tests");
+
+  assert.match(prompt, /### Summary/);
+  assert.match(prompt, /### Changed Files/);
+  assert.match(prompt, /### Verification/);
+  assert.match(prompt, /### Review Notes/);
+  assert.match(prompt, /strictly in concise English/i);
+  assert.match(prompt, /Additional note from Neon: Focus on tests/);
+  assert.doesNotMatch(
+    prompt,
+    /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i
+  );
+});
+
+async function runAutoAckScenario(params: {
+  tokens: number;
+  sessionId: string;
+}): Promise<{
+  state: TaskState;
+  compactMarker: string;
+  cleanup: () => Promise<void>;
+}> {
+  const ws = await makeTempDir("tunnel-ws-ctx-");
+  const globalDir = await makeTempDir("tunnel-global-ctx-");
+  const mockBin = path.join(globalDir, "mock-opencode.mjs");
+  const compactMarker = path.join(globalDir, "compact-called.txt");
+
+  const mockScript = `#!/usr/bin/env node
+import fs from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "api" && args[1] === "session.compact") {
+  fs.appendFileSync(${JSON.stringify(compactMarker)}, args.join(" ") + "\\n");
+  process.exit(0);
+}
+console.log(JSON.stringify({ type: "text", sessionID: ${JSON.stringify(params.sessionId)}, part: { text: "### Summary\\n- Work completed." } }));
+console.log(JSON.stringify({ type: "step_finish", part: { tokens: { input: ${params.tokens}, output: 0, reasoning: 0 } } }));
+process.exit(0);
+`;
+
+  await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+  const config = makeConfig(globalDir, mockBin);
+  const store = new TunnelStore(config);
+  const runner = new OpencodeRunner(config, store);
+
+  const task = await store.createTask({
+    workspace: ws,
+    title: "Context telemetry",
+    content: "### Goal\n- Test context telemetry",
+  });
+
+  await runner.dispatchInBackground({ taskId: task.taskId, workspace: ws });
+
+  const { matched, state } = await store.waitForState(
+    task.taskId,
+    ws,
+    (s) => s.status === "waiting_review",
+    15_000
+  );
+  assert.equal(matched, true);
+
+  return {
+    state,
+    compactMarker,
+    cleanup: async () => {
+      await fsp.rm(ws, { recursive: true, force: true });
+      await fsp.rm(globalDir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("auto-compact fires session.compact when context usage is at least 75%", async () => {
+  const { state, compactMarker, cleanup } = await runAutoAckScenario({
+    tokens: 160_000,
+    sessionId: "ses_ctx_high",
+  });
+
+  try {
+    assert.equal(state.lastContextTokens, 160_000);
+    assert.equal(state.lastContextUsagePct, 80);
+    assert.equal(state.compactionTriggered, true);
+    assert.equal(state.lastAck?.contextTokens, 160_000);
+    assert.equal(state.lastAck?.contextUsagePct, 80);
+    assert.equal(state.lastAck?.compactionTriggered, true);
+
+    await waitFor(
+      () => fs.existsSync(compactMarker),
+      5_000,
+      "session.compact invocation"
+    );
+    const call = await fsp.readFile(compactMarker, "utf8");
+    assert.match(call, /session\.compact/);
+    assert.match(call, /--param sessionID=ses_ctx_high/);
+    assert.match(call, /-d \{\}/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("auto-compact does not fire below 75% context usage", async () => {
+  const { state, compactMarker, cleanup } = await runAutoAckScenario({
+    tokens: 50_000,
+    sessionId: "ses_ctx_low",
+  });
+
+  try {
+    assert.equal(state.lastContextTokens, 50_000);
+    assert.equal(state.lastContextUsagePct, 25);
+    assert.equal(state.compactionTriggered, undefined);
+    assert.equal(state.lastAck?.compactionTriggered, undefined);
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(fs.existsSync(compactMarker), false);
+  } finally {
+    await cleanup();
+  }
 });
 
 test("store creates task in workspace/.tunnel and reads exact Markdown deltas", async () => {

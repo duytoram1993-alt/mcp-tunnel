@@ -14,12 +14,14 @@ tunnel_send_ok ──► mcp-tunnel (spawn ngầm `opencode run --auto`) ──�
 tunnel_wait_reply ◄── trả CHỈ phần Markdown mới viết nối ◄──────── tunnel_send_ok
 ```
 
-### Tự động Fallback Model khi hết hạn mức
+### Tự động Fallback Model & Tự động Compact Session (>= 75% context)
 - Chuỗi model mặc định (`TUNNEL_MODEL_CHAIN`):
   1. `opencode/deepseek-v4.1-flash-free` (ưu tiên chạy miễn phí trước)
   2. `deepseek/deepseek-flash` (tự động chuyển sang khi bản free trả lỗi `429` / `rate limit` / `quota exceeded`)
 - Khi bản free chạm limit, `mcp-tunnel` đặt cooldown mặc định **30 phút** trong `~/.mcp-tunnel/quota-state.json` để các lượt kế tiếp đi thẳng sang `deepseek/deepseek-flash` mà không tốn thời gian thử lại; hết cooldown tự ưu tiên lại bản free.
 - Lỗi code/test bình thường **không** kích hoạt fallback sang model tính phí.
+- **English-only handoff**: Mọi prompt, báo cáo Markdown và summary trao đổi giữa Neon và DeepSeek đều dùng **tiếng Anh ngắn gọn** để giảm token.
+- **Proactive Auto-Compact (>= 75%)**: Sau mỗi lượt chạy, `mcp-tunnel` đọc số token thực tế từ sự kiện `step_finish` của OpenCode. Nếu context đạt **>= 75%** của `TUNNEL_CONTEXT_LIMIT` (mặc định `150,000 / 200,000` tokens), `mcp-tunnel` lập tức gọi ngầm `opencode api session.compact` ngay khi xong lượt (không chặn Neon) để vòng sau luôn nhẹ context mà không phải chờ chạm 200k mới compact.
 
 ## Bộ 6 MCP Tools
 
@@ -28,9 +30,9 @@ tunnel_wait_reply ◄── trả CHỈ phần Markdown mới viết nối ◄�
 | `tunnel_create_task` | Neon | Tạo `<workspace>/.tunnel/<task_id>.md` với YAML frontmatter + Round 1 |
 | `tunnel_append_md` | Cả 2 bên | Ghi nối an toàn (file lock) với mốc `<!-- TUNNEL:TURN ... -->` |
 | `tunnel_send_ok` | Cả 2 bên | Neon: kích hoạt `opencode run` ngầm; DeepSeek: báo hoàn thành cho Neon |
-| `tunnel_wait_reply` | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** |
+| `tunnel_wait_reply` | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** + context telemetry |
 | `tunnel_read_task` | Cả 2 bên | Đọc phần mới kể từ lần đọc trước (`only_new=true`) hoặc toàn bộ file |
-| `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `quota_status`, `clear_cooldown` |
+| `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `compact`, `quota_status`, `clear_cooldown` |
 
 ## Cài đặt nhanh
 
@@ -78,5 +80,7 @@ Xem hướng dẫn tự cài đầy đủ cho DeepSeek tại **[INSTALL_OPENCODE
 | `TUNNEL_FREE_COOLDOWN_MINUTES` | `30` | Thời gian tạm bỏ qua model free sau khi dính lỗi quota |
 | `TUNNEL_MAX_ROUNDS` | `5` | Số vòng trao đổi tối đa cho 1 task |
 | `TUNNEL_TURN_TIMEOUT_SEC` | `300` | Timeout tối đa (giây) cho 1 lượt `opencode run` |
+| `TUNNEL_CONTEXT_LIMIT` | `200000` | Giới hạn context window (tokens) của model support |
+| `TUNNEL_COMPACT_THRESHOLD` | `0.75` | Ngưỡng tỉ lệ context (0.1–0.99) tự kích hoạt `session.compact` ngầm sau mỗi lượt |
 | `OPENCODE_BIN` | tự dò `~/.opencode/bin/opencode` | Đường dẫn binary `opencode` |
 | `TUNNEL_GLOBAL_DIR` | `~/.mcp-tunnel` | Thư mục lưu `index.json` và `quota-state.json` dùng chung |

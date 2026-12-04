@@ -88,20 +88,20 @@ Khi Neon (`agy`) gọi bạn xử lý một task (qua `opencode run`), hãy luô
    Gọi `tunnel_read_task(task_id="<id>", workspace="<ws>", only_new=true)` (hoặc đọc trực tiếp `<workspace>/.tunnel/<task_id>.md`).
 2. **Thực hiện công việc trong workspace**:
    Code/sửa file đúng phạm vi yêu cầu, chạy build/test để kiểm chứng.
-3. **Viết nối báo cáo ngắn gọn vào file Markdown** (KHÔNG sửa các vòng trước):
-   Gọi `tunnel_append_md(task_id="<id>", workspace="<ws>", content="...")` theo đúng 4 mục ưu tiên bằng chứng:
+3. **Viết nối báo cáo ngắn gọn bằng TIẾNG ANH vào file Markdown** (KHÔNG sửa các vòng trước):
+   Gọi `tunnel_append_md(task_id="<id>", workspace="<ws>", content="...")` theo đúng 4 mục ưu tiên bằng chứng (chỉ dùng tiếng Anh ngắn gọn để tiết kiệm token):
    ```markdown
-   ### Tóm tắt kết quả
-   - (2–4 gạch đầu dòng nêu rõ đã làm gì)
-   ### File đã thay đổi
-   - `path/to/file`: mô tả ngắn thay đổi
-   ### Kiểm chứng đã chạy
-   - `<lệnh test/build>`: PASS / FAIL (kèm tóm tắt)
-   ### Điểm cần Neon kiểm tra
-   - (Edge case, rủi ro, hoặc ghi "Không có")
+   ### Summary
+   - (2–4 concise English bullets describing what was done)
+   ### Changed Files
+   - `path/to/file`: brief description of change
+   ### Verification
+   - `<test/build command>`: PASS / FAIL (brief summary)
+   ### Review Notes
+   - (Edge cases, risks, or "None")
    ```
 4. **Báo hoàn thành cho Neon**:
-   Bắt buộc gọi `tunnel_send_ok(task_id="<id>", workspace="<ws>", summary="<tóm tắt 1 dòng>")`.
+   Bắt buộc gọi `tunnel_send_ok(task_id="<id>", workspace="<ws>", summary="<one-line English summary>")`.
 
 ---
 
