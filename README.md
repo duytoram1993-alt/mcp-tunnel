@@ -1,0 +1,82 @@
+# mcp-tunnel
+
+MCP server dạng tunnel kết nối **Antigravity (`agy` — Gemini Neon, vai trò Lead)** với **OpenCode (DeepSeek, vai trò Support)** qua giao thức **Structured Append-Only Markdown** đặt ngay trong workspace dự án, kèm cơ chế **tự chạy ngầm `opencode run`** và **tự động fallback khi model free hết hạn mức**.
+
+## Kiến trúc & Luồng hoạt động
+
+```text
+agy (Neon - Lead) ──► tunnel_create_task / tunnel_append_md ──► <workspace>/.tunnel/<task_id>.md
+       │                                                                   ▲
+       ▼                                                                   │
+tunnel_send_ok ──► mcp-tunnel (spawn ngầm `opencode run --auto`) ──► DeepSeek (OpenCode)
+       │                                                                   │
+       ▼                                                                   ▼
+tunnel_wait_reply ◄── trả CHỈ phần Markdown mới viết nối ◄──────── tunnel_send_ok
+```
+
+### Tự động Fallback Model khi hết hạn mức
+- Chuỗi model mặc định (`TUNNEL_MODEL_CHAIN`):
+  1. `opencode/deepseek-v4.1-flash-free` (ưu tiên chạy miễn phí trước)
+  2. `deepseek/deepseek-flash` (tự động chuyển sang khi bản free trả lỗi `429` / `rate limit` / `quota exceeded`)
+- Khi bản free chạm limit, `mcp-tunnel` đặt cooldown mặc định **30 phút** trong `~/.mcp-tunnel/quota-state.json` để các lượt kế tiếp đi thẳng sang `deepseek/deepseek-flash` mà không tốn thời gian thử lại; hết cooldown tự ưu tiên lại bản free.
+- Lỗi code/test bình thường **không** kích hoạt fallback sang model tính phí.
+
+## Bộ 6 MCP Tools
+
+| Tool | Bên gọi | Chức năng |
+| :--- | :--- | :--- |
+| `tunnel_create_task` | Neon | Tạo `<workspace>/.tunnel/<task_id>.md` với YAML frontmatter + Round 1 |
+| `tunnel_append_md` | Cả 2 bên | Ghi nối an toàn (file lock) với mốc `<!-- TUNNEL:TURN ... -->` |
+| `tunnel_send_ok` | Cả 2 bên | Neon: kích hoạt `opencode run` ngầm; DeepSeek: báo hoàn thành cho Neon |
+| `tunnel_wait_reply` | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** |
+| `tunnel_read_task` | Cả 2 bên | Đọc phần mới kể từ lần đọc trước (`only_new=true`) hoặc toàn bộ file |
+| `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `quota_status`, `clear_cooldown` |
+
+## Cài đặt nhanh
+
+### 1. Build project
+```bash
+npm install
+npm run build
+npm test
+```
+
+### 2. Cài trên Antigravity (`agy` — role `neon`)
+Thêm vào `~/.gemini/config/mcp_config.json`:
+```json
+{
+  "mcpServers": {
+    "mcp-tunnel": {
+      "command": "/home/<user>/.local/bin/node",
+      "args": ["/abs/path/to/mcp-tunnel/dist/index.js", "--role", "neon"],
+      "disabled": false,
+      "env": {
+        "TUNNEL_ROLE": "neon",
+        "TUNNEL_MODEL_CHAIN": "opencode/deepseek-v4.1-flash-free,deepseek/deepseek-flash",
+        "TUNNEL_ALLOW_PAID_FALLBACK": "true",
+        "TUNNEL_FREE_COOLDOWN_MINUTES": "30",
+        "PATH": "/home/<user>/.opencode/bin:/home/<user>/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    }
+  }
+}
+```
+Cài Skill & Rule tối ưu token cho Neon:
+- Copy `templates/agy-skill/SKILL.md` → `~/.gemini/config/skills/deepseek-tunnel/SKILL.md`
+- Copy `templates/agy-rule/GEMINI.md` → `~/.gemini/config/GEMINI.md` (hoặc gộp vào `GEMINI.md` hiện có)
+
+### 3. Cài trên OpenCode (`deepseek` — role `deepseek`)
+Xem hướng dẫn tự cài đầy đủ cho DeepSeek tại **[INSTALL_OPENCODE.md](./INSTALL_OPENCODE.md)**.
+
+## Biến môi trường cấu hình
+
+| Biến | Mặc định | Ý nghĩa |
+| :--- | :--- | :--- |
+| `TUNNEL_ROLE` | `neon` | Vai trò server (`neon` hoặc `deepseek`, hoặc truyền `--role`) |
+| `TUNNEL_MODEL_CHAIN` | `opencode/deepseek-v4.1-flash-free,deepseek/deepseek-flash` | Danh sách model ưu tiên cách nhau bằng dấu phẩy |
+| `TUNNEL_ALLOW_PAID_FALLBACK` | `true` | `false` nếu chỉ muốn dùng model đầu tiên |
+| `TUNNEL_FREE_COOLDOWN_MINUTES` | `30` | Thời gian tạm bỏ qua model free sau khi dính lỗi quota |
+| `TUNNEL_MAX_ROUNDS` | `5` | Số vòng trao đổi tối đa cho 1 task |
+| `TUNNEL_TURN_TIMEOUT_SEC` | `300` | Timeout tối đa (giây) cho 1 lượt `opencode run` |
+| `OPENCODE_BIN` | tự dò `~/.opencode/bin/opencode` | Đường dẫn binary `opencode` |
+| `TUNNEL_GLOBAL_DIR` | `~/.mcp-tunnel` | Thư mục lưu `index.json` và `quota-state.json` dùng chung |
