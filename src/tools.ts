@@ -315,6 +315,9 @@ export function registerTunnelTools(
             state.lastAck?.fallbackReason ?? state.fallbackReason,
           auto_ack: state.lastAck?.autoAck ?? false,
           summary: state.lastAck?.summary,
+          session_id: state.sessionId,
+          session_reused:
+            state.lastAck?.sessionReused ?? state.sessionReused,
           context_tokens: state.lastContextTokens,
           context_limit: config.contextLimit,
           context_usage_pct: state.lastContextUsagePct,
@@ -386,7 +389,7 @@ export function registerTunnelTools(
   // 6. tunnel_manage_tasks
   server.tool(
     "tunnel_manage_tasks",
-    "Manage tunnel tasks and quota state: list tasks, inspect status, close a task, compact a task session, view quota cooldowns, or clear cooldowns.",
+    "Manage tunnel tasks and quota state: list tasks, inspect status, close a task, compact a task session, view/reset workspace sticky sessions, view quota cooldowns, or clear cooldowns.",
     {
       action: z
         .enum([
@@ -394,6 +397,8 @@ export function registerTunnelTools(
           "status",
           "close",
           "compact",
+          "session_status",
+          "reset_session",
           "quota_status",
           "clear_cooldown",
         ])
@@ -501,6 +506,30 @@ export function registerTunnelTools(
               session_id: task.sessionId,
               compacted: true,
               last_compacted_at: updated.lastCompactedAt,
+            });
+          }
+          case "session_status": {
+            if (!args.workspace) {
+              return errText("workspace is required for action='session_status'");
+            }
+            const sessions = await store.getWorkspaceSessions(args.workspace);
+            return okJson({
+              workspace: args.workspace,
+              sessions: sessions.byModel,
+            });
+          }
+          case "reset_session": {
+            if (!args.workspace) {
+              return errText("workspace is required for action='reset_session'");
+            }
+            const sessions = await store.clearWorkspaceSession(
+              args.workspace,
+              args.model
+            );
+            return okJson({
+              workspace: args.workspace,
+              cleared: args.model ?? "all",
+              sessions: sessions.byModel,
             });
           }
           case "quota_status": {

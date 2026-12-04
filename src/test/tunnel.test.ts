@@ -120,6 +120,14 @@ test("buildDeepseekPrompt is English-only and requires concise English reports",
     prompt,
     /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i
   );
+
+  const warm = buildDeepseekPrompt(task, "Focus on tests", true);
+  assert.ok(warm.length < prompt.length);
+  assert.match(warm, /Continue as the Support agent/);
+  assert.match(warm, /tunnel_read_task/);
+  assert.match(warm, /tunnel_append_md/);
+  assert.match(warm, /tunnel_send_ok/);
+  assert.doesNotMatch(warm, /MANDATORY procedure/);
 });
 
 async function runAutoAckScenario(params: {
@@ -466,6 +474,216 @@ test("MCP stdio server exposes all 6 tools and completes Neon <-> DeepSeek hando
   } finally {
     neon.child.kill();
     deepseek.child.kill();
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+interface StickyScenario {
+  ws: string;
+  config: TunnelConfig;
+  store: TunnelStore;
+  runner: OpencodeRunner;
+  readCalls: () => Promise<
+    Array<{
+      model: string;
+      sessionIn?: string;
+      sessionOut: string;
+      prompt: string;
+    }>
+  >;
+  cleanup: () => Promise<void>;
+}
+
+async function setupStickyScenario(): Promise<StickyScenario> {
+  const ws = await makeTempDir("tunnel-ws-sticky-");
+  const globalDir = await makeTempDir("tunnel-global-sticky-");
+  const mockBin = path.join(globalDir, "mock-opencode.mjs");
+  const callsPath = path.join(globalDir, "calls.ndjson");
+
+  const mockScript = `#!/usr/bin/env node
+import fs from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "api") process.exit(0);
+const modelIdx = args.indexOf("--model");
+const model = modelIdx >= 0 ? args[modelIdx + 1] : "unknown";
+const sessionIdx = args.indexOf("--session");
+const sessionIn = sessionIdx >= 0 ? args[sessionIdx + 1] : undefined;
+const callsPath = ${JSON.stringify(callsPath)};
+let count = 0;
+try {
+  count = fs.readFileSync(callsPath, "utf8").trim().split("\\n").filter(Boolean).length;
+} catch {}
+const sessionOut = sessionIn ?? "ses_new_" + count;
+fs.appendFileSync(
+  callsPath,
+  JSON.stringify({ model, sessionIn, sessionOut, prompt: args[args.length - 1] }) + "\\n"
+);
+console.log(JSON.stringify({ type: "text", sessionID: sessionOut, part: { text: "### Summary\\n- done" } }));
+process.exit(0);
+`;
+
+  await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+  const config = makeConfig(globalDir, mockBin);
+  const store = new TunnelStore(config);
+  const runner = new OpencodeRunner(config, store);
+
+  return {
+    ws,
+    config,
+    store,
+    runner,
+    readCalls: async () => {
+      try {
+        const raw = await fsp.readFile(callsPath, "utf8");
+        return raw
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line));
+      } catch {
+        return [];
+      }
+    },
+    cleanup: async () => {
+      await fsp.rm(ws, { recursive: true, force: true });
+      await fsp.rm(globalDir, { recursive: true, force: true });
+    },
+  };
+}
+
+async function runStickyTask(
+  scenario: StickyScenario,
+  title: string,
+  options?: { overrideModel?: string; freshSession?: boolean }
+): Promise<TaskState> {
+  const task = await scenario.store.createTask({
+    workspace: scenario.ws,
+    title,
+    content: "### Goal\n- Sticky session test",
+  });
+  await scenario.runner.dispatchInBackground({
+    taskId: task.taskId,
+    workspace: scenario.ws,
+    overrideModel: options?.overrideModel,
+    freshSession: options?.freshSession,
+  });
+  const { state } = await scenario.store.waitForState(
+    task.taskId,
+    scenario.ws,
+    (s) => s.status === "waiting_review" || s.status === "error",
+    15_000
+  );
+  assert.equal(state.status, "waiting_review");
+  return state;
+}
+
+test("reuses sticky workspace session for the same model on the next task", async () => {
+  const scenario = await setupStickyScenario();
+  const model = scenario.config.modelChain[0];
+  try {
+    const first = await runStickyTask(scenario, "Sticky one");
+    assert.equal(first.sessionReused, false);
+    assert.ok(first.sessionId);
+
+    const second = await runStickyTask(scenario, "Sticky two");
+    assert.equal(second.sessionReused, true);
+    assert.equal(second.sessionId, first.sessionId);
+
+    const calls = await scenario.readCalls();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].sessionIn, first.sessionId);
+    assert.doesNotMatch(calls[1].prompt, /MANDATORY procedure/);
+
+    const sticky = await scenario.store.getWorkspaceSession(scenario.ws, model);
+    assert.equal(sticky?.sessionId, first.sessionId);
+    assert.equal(sticky?.lastTaskId, second.taskId);
+  } finally {
+    await scenario.cleanup();
+  }
+});
+
+test("fresh_session starts a new session and updates the workspace sticky session", async () => {
+  const scenario = await setupStickyScenario();
+  const model = scenario.config.modelChain[0];
+  try {
+    const first = await runStickyTask(scenario, "Fresh one");
+    const second = await runStickyTask(scenario, "Fresh two", {
+      freshSession: true,
+    });
+
+    assert.equal(second.sessionReused, false);
+    assert.ok(second.sessionId);
+    assert.notEqual(second.sessionId, first.sessionId);
+
+    const calls = await scenario.readCalls();
+    assert.equal(calls[1].sessionIn, undefined);
+
+    const sticky = await scenario.store.getWorkspaceSession(scenario.ws, model);
+    assert.equal(sticky?.sessionId, second.sessionId);
+  } finally {
+    await scenario.cleanup();
+  }
+});
+
+test("keeps separate sticky sessions per (workspace, model)", async () => {
+  const scenario = await setupStickyScenario();
+  const [freeModel, paidModel] = scenario.config.modelChain;
+  try {
+    const freeFirst = await runStickyTask(scenario, "Free one", {
+      overrideModel: freeModel,
+    });
+    const paidFirst = await runStickyTask(scenario, "Paid one", {
+      overrideModel: paidModel,
+    });
+    const freeSecond = await runStickyTask(scenario, "Free two", {
+      overrideModel: freeModel,
+    });
+    const paidSecond = await runStickyTask(scenario, "Paid two", {
+      overrideModel: paidModel,
+    });
+
+    assert.notEqual(freeFirst.sessionId, paidFirst.sessionId);
+    assert.equal(freeSecond.sessionReused, true);
+    assert.equal(freeSecond.sessionId, freeFirst.sessionId);
+    assert.equal(paidSecond.sessionReused, true);
+    assert.equal(paidSecond.sessionId, paidFirst.sessionId);
+
+    const sessions = await scenario.store.getWorkspaceSessions(scenario.ws);
+    assert.equal(sessions.byModel[freeModel]?.sessionId, freeFirst.sessionId);
+    assert.equal(sessions.byModel[paidModel]?.sessionId, paidFirst.sessionId);
+  } finally {
+    await scenario.cleanup();
+  }
+});
+
+test("clearWorkspaceSession resets one model or all sticky sessions", async () => {
+  const ws = await makeTempDir("tunnel-ws-clear-");
+  const globalDir = await makeTempDir("tunnel-global-clear-");
+  try {
+    const store = new TunnelStore(makeConfig(globalDir, "/bin/true"));
+    await store.setWorkspaceSession(ws, "a/free", { sessionId: "ses_a" });
+    await store.setWorkspaceSession(ws, "b/paid", {
+      sessionId: "ses_b",
+      lastTaskId: "task_b",
+    });
+
+    const afterOne = await store.clearWorkspaceSession(ws, "a/free");
+    assert.equal(afterOne.byModel["a/free"], undefined);
+    assert.equal(afterOne.byModel["b/paid"]?.sessionId, "ses_b");
+    assert.equal(await store.getWorkspaceSession(ws, "a/free"), undefined);
+
+    const afterAll = await store.clearWorkspaceSession(ws);
+    assert.deepEqual(afterAll.byModel, {});
+
+    const raw = JSON.parse(
+      await fsp.readFile(
+        path.join(ws, ".tunnel", ".state", "sessions.json"),
+        "utf8"
+      )
+    ) as { byModel: Record<string, unknown> };
+    assert.deepEqual(raw.byModel, {});
+  } finally {
     await fsp.rm(ws, { recursive: true, force: true });
     await fsp.rm(globalDir, { recursive: true, force: true });
   }

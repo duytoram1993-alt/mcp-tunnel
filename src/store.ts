@@ -12,6 +12,8 @@ import type {
   TaskState,
   TaskStatus,
   TunnelConfig,
+  WorkspaceSessionRecord,
+  WorkspaceSessionsFile,
 } from "./types.js";
 
 function sanitizeSlug(text: string): string {
@@ -43,6 +45,10 @@ export class TunnelStore {
 
   private get quotaPath(): string {
     return path.join(this.config.globalStateDir, "quota-state.json");
+  }
+
+  private getSessionsPath(workspace: string): string {
+    return path.join(path.resolve(workspace), ".tunnel", ".state", "sessions.json");
   }
 
   public getTunnelPaths(workspace: string, taskId: string): {
@@ -324,6 +330,76 @@ export class TunnelStore {
       }
       await writeFileAtomic(this.quotaPath, JSON.stringify(quota, null, 2));
       return quota;
+    });
+  }
+
+  // ---- Workspace sticky sessions ----
+
+  public async getWorkspaceSessions(
+    workspace: string
+  ): Promise<WorkspaceSessionsFile> {
+    try {
+      const raw = await fsp.readFile(this.getSessionsPath(workspace), "utf8");
+      const parsed = JSON.parse(raw) as WorkspaceSessionsFile;
+      return parsed && parsed.byModel ? parsed : { byModel: {} };
+    } catch {
+      return { byModel: {} };
+    }
+  }
+
+  public async getWorkspaceSession(
+    workspace: string,
+    model: string
+  ): Promise<WorkspaceSessionRecord | undefined> {
+    const sessions = await this.getWorkspaceSessions(workspace);
+    return sessions.byModel[model];
+  }
+
+  public async setWorkspaceSession(
+    workspace: string,
+    model: string,
+    record: { sessionId: string; lastTaskId?: string; lastCompactedAt?: string }
+  ): Promise<WorkspaceSessionRecord> {
+    const sessionsPath = this.getSessionsPath(workspace);
+    return withFileLock(sessionsPath, async () => {
+      const sessions = await this.getWorkspaceSessions(workspace);
+      const entry: WorkspaceSessionRecord = {
+        sessionId: record.sessionId,
+        model,
+        updatedAt: new Date().toISOString(),
+        ...(record.lastTaskId !== undefined
+          ? { lastTaskId: record.lastTaskId }
+          : {}),
+        ...(record.lastCompactedAt !== undefined
+          ? { lastCompactedAt: record.lastCompactedAt }
+          : {}),
+      };
+      sessions.byModel[model] = entry;
+      await writeFileAtomic(
+        sessionsPath,
+        JSON.stringify(sessions, null, 2)
+      );
+      return entry;
+    });
+  }
+
+  public async clearWorkspaceSession(
+    workspace: string,
+    model?: string
+  ): Promise<WorkspaceSessionsFile> {
+    const sessionsPath = this.getSessionsPath(workspace);
+    return withFileLock(sessionsPath, async () => {
+      const sessions = await this.getWorkspaceSessions(workspace);
+      if (model) {
+        delete sessions.byModel[model];
+      } else {
+        sessions.byModel = {};
+      }
+      await writeFileAtomic(
+        sessionsPath,
+        JSON.stringify(sessions, null, 2)
+      );
+      return sessions;
     });
   }
 

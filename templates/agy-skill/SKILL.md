@@ -11,8 +11,12 @@ description: >-
 
 Use `mcp-tunnel` to offload heavy coding/analysis to DeepSeek (`opencode/deepseek-v4.1-flash-free` with automatic fallback to `deepseek/deepseek-flash` on quota/rate-limit) while keeping Neon focused on architecture, verification, and final approval.
 
-## Mandatory Language Rule (Token Savings)
+## Mandatory Language & Cache-Hit Rules (Token Savings)
 - **Always communicate with DeepSeek strictly in concise English** across `tunnel_create_task`, `tunnel_append_md`, and `tunnel_send_ok` (even when chatting with the user in Vietnamese).
+- **Preserve Prompt Cache (No Unnecessary New Sessions)**:
+  - For closely related follow-ups in the same conversation, prefer appending another round to the **same open task** (`tunnel_append_md` → `tunnel_send_ok`) instead of opening new tasks.
+  - When creating a new task in the same workspace, `mcp-tunnel` **automatically reuses the warm sticky OpenCode session** per `(workspace, model)` (`<workspace>/.tunnel/.state/sessions.json`) and sends a shorter continuation prompt so KV cache stays warm and avoids 429 rate-limit spikes.
+  - **Do NOT set `fresh_session: true`** unless explicitly resetting an unrelated context or recovering from a corrupted session.
 
 ## When to Use
 - Implementing features, boilerplate, multi-file refactors, test suites, docs, or long code exploration.
@@ -57,8 +61,9 @@ Call `tunnel_wait_reply(task_id, workspace, timeout_sec=45)`:
 - **If satisfied**:
   - Call `tunnel_manage_tasks(action="close", task_id=..., workspace=..., verdict="approved")`.
 
-## Troubleshooting, Quota & Manual Compaction
+## Troubleshooting, Quota, Sessions & Manual Compaction
 - Check active cooldowns & context settings: `tunnel_manage_tasks(action="quota_status")`.
 - Reset free-model cooldown manually: `tunnel_manage_tasks(action="clear_cooldown")`.
+- Inspect/reset sticky workspace sessions: `tunnel_manage_tasks(action="session_status" | "reset_session", workspace=...)`.
 - Trigger manual session compaction anytime: `tunnel_manage_tasks(action="compact", task_id=..., workspace=...)`.
 - If `status: "error"`, inspect `error` and read `log_path` before retrying.

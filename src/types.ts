@@ -18,6 +18,7 @@ export interface AckInfo {
   contextTokens?: number;
   contextUsagePct?: number;
   compactionTriggered?: boolean;
+  sessionReused?: boolean;
 }
 
 export interface ActiveRunInfo {
@@ -50,8 +51,21 @@ export interface TaskState {
   lastContextUsagePct?: number;
   lastCompactedAt?: string;
   compactionTriggered?: boolean;
+  sessionReused?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface WorkspaceSessionRecord {
+  sessionId: string;
+  model: string;
+  updatedAt: string;
+  lastTaskId?: string;
+  lastCompactedAt?: string;
+}
+
+export interface WorkspaceSessionsFile {
+  byModel: Record<string, WorkspaceSessionRecord>;
 }
 
 export interface TaskIndexEntry {

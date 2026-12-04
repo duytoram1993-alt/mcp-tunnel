@@ -154,8 +154,24 @@ export function extractJsonEventInfo(line: string): {
   }
 }
 
-export function buildDeepseekPrompt(task: TaskState, note?: string): string {
+export function buildDeepseekPrompt(
+  task: TaskState,
+  note?: string,
+  isWarmSession = false
+): string {
   const noteLine = note?.trim() ? `\nAdditional note from Neon: ${note.trim()}\n` : "";
+  if (isWarmSession) {
+    return [
+      `Continue as the Support agent (DeepSeek) for task "${task.taskId}" (Round ${task.round}).`,
+      `Workspace: ${task.workspace}`,
+      `Markdown handoff file: ${task.mdPath}`,
+      noteLine,
+      `Reminder: \`tunnel_read_task\` -> implement and verify -> \`tunnel_append_md\` with the 4 sections (### Summary, ### Changed Files, ### Verification, ### Review Notes) in concise English -> \`tunnel_send_ok\` with a one-line summary.`,
+      `Do not modify earlier rounds in the .md file; append your own section only.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   return [
     `You are the Support agent (DeepSeek) in mcp-tunnel for task "${task.taskId}" (Round ${task.round}).`,
     `Workspace: ${task.workspace}`,
@@ -308,20 +324,28 @@ export class OpencodeRunner {
       fallbackReason = `free model skipped (${skippedSummary})`;
     }
 
-    const prompt = buildDeepseekPrompt(task, note);
     let lastFailure = "Unknown error running OpenCode";
 
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
       const hasNextModel = i + 1 < models.length;
 
-      // Only resume session if same model and not explicitly fresh
-      const shouldResumeSession =
-        !params.freshSession &&
-        Boolean(task.sessionId) &&
-        (!task.lastModelUsed || task.lastModelUsed === model);
-
-      const sessionToUse = shouldResumeSession ? task.sessionId : undefined;
+      // Priority: this task's session for the same model, then the sticky workspace session.
+      let sessionToUse: string | undefined;
+      if (!params.freshSession) {
+        if (
+          task.sessionId &&
+          (!task.lastModelUsed || task.lastModelUsed === model)
+        ) {
+          sessionToUse = task.sessionId;
+        } else {
+          sessionToUse = (
+            await this.store.getWorkspaceSession(task.workspace, model)
+          )?.sessionId;
+        }
+      }
+      let sessionReused = Boolean(sessionToUse);
+      let prompt = buildDeepseekPrompt(task, note, sessionReused);
 
       await this.appendLog(
         task.logPath,
@@ -352,6 +376,8 @@ export class OpencodeRunner {
           task.logPath,
           `\n=== Retrying with fresh session for model=${model} ===\n`
         );
+        sessionReused = false;
+        prompt = buildDeepseekPrompt(task, note, false);
         result = await this.spawnSingleRun({
           task,
           model,
@@ -378,10 +404,11 @@ export class OpencodeRunner {
         contextTokens !== undefined
           ? Math.round((contextTokens / this.config.contextLimit) * 1000) / 10
           : undefined;
-      const compactSessionId = result.sessionId ?? liveState.sessionId;
+      const finalSessionId =
+        result.sessionId ?? sessionToUse ?? liveState.sessionId;
       const shouldCompact =
         contextTokens !== undefined &&
-        Boolean(compactSessionId) &&
+        Boolean(finalSessionId) &&
         contextTokens >=
           Math.floor(this.config.contextLimit * this.config.compactThreshold);
       const compactedAt = shouldCompact ? new Date().toISOString() : undefined;
@@ -405,10 +432,18 @@ export class OpencodeRunner {
           : {};
 
       if (ackedByDeepseek) {
+        if (finalSessionId) {
+          await this.store.setWorkspaceSession(task.workspace, model, {
+            sessionId: finalSessionId,
+            lastTaskId: task.taskId,
+            lastCompactedAt: compactedAt,
+          });
+        }
         await this.store.updateTask(task.taskId, task.workspace, (s) => ({
           ...s,
           ...contextFields,
-          sessionId: result.sessionId ?? s.sessionId,
+          sessionId: finalSessionId ?? s.sessionId,
+          sessionReused,
           lastModelUsed: model,
           fallbackReason,
           activeRun: undefined,
@@ -417,12 +452,13 @@ export class OpencodeRunner {
                 ...s.lastAck,
                 modelUsed: model,
                 fallbackReason,
+                sessionReused,
                 ...ackContextFields,
               }
             : s.lastAck,
         }));
-        if (shouldCompact && compactSessionId) {
-          void this.triggerSessionCompact(compactSessionId, task.logPath);
+        if (shouldCompact && finalSessionId) {
+          void this.triggerSessionCompact(finalSessionId, task.logPath);
         }
         return;
       }
@@ -462,11 +498,19 @@ export class OpencodeRunner {
           await appendMarkdownTurn(task.mdPath, autoBlock);
         }
 
+        if (finalSessionId) {
+          await this.store.setWorkspaceSession(task.workspace, model, {
+            sessionId: finalSessionId,
+            lastTaskId: task.taskId,
+            lastCompactedAt: compactedAt,
+          });
+        }
         await this.store.updateTask(task.taskId, task.workspace, (s) => ({
           ...s,
           ...contextFields,
           status: "waiting_review",
-          sessionId: result.sessionId ?? s.sessionId,
+          sessionId: finalSessionId ?? s.sessionId,
+          sessionReused,
           lastModelUsed: model,
           fallbackReason,
           activeRun: undefined,
@@ -480,11 +524,12 @@ export class OpencodeRunner {
             autoAck: true,
             modelUsed: model,
             fallbackReason,
+            sessionReused,
             ...ackContextFields,
           },
         }));
-        if (shouldCompact && compactSessionId) {
-          void this.triggerSessionCompact(compactSessionId, task.logPath);
+        if (shouldCompact && finalSessionId) {
+          void this.triggerSessionCompact(finalSessionId, task.logPath);
         }
         return;
       } else {

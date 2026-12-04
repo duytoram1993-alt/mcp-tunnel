@@ -21,7 +21,8 @@ tunnel_wait_reply ◄── trả CHỈ phần Markdown mới viết nối ◄�
 - Khi bản free chạm limit, `mcp-tunnel` đặt cooldown mặc định **30 phút** trong `~/.mcp-tunnel/quota-state.json` để các lượt kế tiếp đi thẳng sang `deepseek/deepseek-flash` mà không tốn thời gian thử lại; hết cooldown tự ưu tiên lại bản free.
 - Lỗi code/test bình thường **không** kích hoạt fallback sang model tính phí.
 - **English-only handoff**: Mọi prompt, báo cáo Markdown và summary trao đổi giữa Neon và DeepSeek đều dùng **tiếng Anh ngắn gọn** để giảm token.
-- **Proactive Auto-Compact (>= 75%)**: Sau mỗi lượt chạy, `mcp-tunnel` đọc số token thực tế từ sự kiện `step_finish` của OpenCode. Nếu context đạt **>= 75%** của `TUNNEL_CONTEXT_LIMIT` (mặc định `150,000 / 200,000` tokens), `mcp-tunnel` lập tức gọi ngầm `opencode api session.compact` ngay khi xong lượt (không chặn Neon) để vòng sau luôn nhẹ context mà không phải chờ chạm 200k mới compact.
+- **Sticky Workspace Session (Giữ Prompt Cache Hit cao)**: `mcp-tunnel` lưu sticky session theo từng cặp `(workspace, model)` tại `<workspace>/.tunnel/.state/sessions.json`. Các task nối tiếp trong cùng dự án sẽ **tự động tái sử dụng đúng session OpenCode đang ấm cache** (kèm prompt tiếp nối ngắn gọn) thay vì mở session mới liên tục, giúp giảm mạnh cache miss và hạn chế lỗi 429. Model free và model fallback giữ 2 sticky session riêng nên không làm hỏng cache của nhau.
+- **Proactive Auto-Compact (>= 75%)**: Sau mỗi lượt chạy, `mcp-tunnel` đọc số token thực tế từ sự kiện `step_finish` của OpenCode. Nếu context đạt **>= 75%** của `TUNNEL_CONTEXT_LIMIT` (mặc định `150,000 / 200,000` tokens), `mcp-tunnel` lập tức gọi ngầm `opencode api session.compact` ngay khi xong lượt (không chặn Neon) để giữ nguyên session đó nhưng nhẹ context, không phải chờ chạm 200k mới compact.
 
 ## Bộ 6 MCP Tools
 
@@ -30,9 +31,9 @@ tunnel_wait_reply ◄── trả CHỈ phần Markdown mới viết nối ◄�
 | `tunnel_create_task` | Neon | Tạo `<workspace>/.tunnel/<task_id>.md` với YAML frontmatter + Round 1 |
 | `tunnel_append_md` | Cả 2 bên | Ghi nối an toàn (file lock) với mốc `<!-- TUNNEL:TURN ... -->` |
 | `tunnel_send_ok` | Cả 2 bên | Neon: kích hoạt `opencode run` ngầm; DeepSeek: báo hoàn thành cho Neon |
-| `tunnel_wait_reply` | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** + context telemetry |
+| `tunnel_wait_reply` | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** + session/context telemetry |
 | `tunnel_read_task` | Cả 2 bên | Đọc phần mới kể từ lần đọc trước (`only_new=true`) hoặc toàn bộ file |
-| `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `compact`, `quota_status`, `clear_cooldown` |
+| `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `compact`, `session_status`, `reset_session`, `quota_status`, `clear_cooldown` |
 
 ## Cài đặt nhanh
 
