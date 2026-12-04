@@ -215,8 +215,8 @@ test("auto-compact does not fire below 75% context usage", async () => {
   try {
     assert.equal(state.lastContextTokens, 50_000);
     assert.equal(state.lastContextUsagePct, 25);
-    assert.equal(state.compactionTriggered, undefined);
-    assert.equal(state.lastAck?.compactionTriggered, undefined);
+    assert.equal(state.compactionTriggered, false);
+    assert.equal(state.lastAck?.compactionTriggered, false);
 
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal(fs.existsSync(compactMarker), false);
