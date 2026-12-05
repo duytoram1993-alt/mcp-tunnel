@@ -7,8 +7,16 @@ import {
   formatTurnBlock,
   getFileSize,
 } from "./markdown.js";
-import type { TunnelStore } from "./store.js";
-import type { TaskState, TunnelConfig } from "./types.js";
+import { pathsOverlap, type TunnelStore } from "./store.js";
+import type {
+  IsolationMode,
+  ResolvedIsolation,
+  SlotInput,
+  TaskState,
+  TunnelConfig,
+  TunnelSlot,
+} from "./types.js";
+import { ensurePersistentWorktree, isGitRepo } from "./worktree.js";
 
 const QUOTA_ERROR_PATTERNS: Array<{ name: string; regex: RegExp }> = [
   { name: "http_429", regex: /\b429\b|status[=:\s]+429|too many requests/i },
@@ -161,11 +169,27 @@ export function buildDeepseekPrompt(
   isWarmSession = false
 ): string {
   const noteLine = note?.trim() ? `\nAdditional note from Neon: ${note.trim()}\n` : "";
+  const cwd = task.executionCwd ?? task.workspace;
+  const isWorktree = task.resolvedIsolation === "worktree" && cwd !== task.workspace;
+  const cwdLine = isWorktree
+    ? `Execution worktree (edit & verify files HERE, branch ${task.worktreeBranch ?? "tunnel/s2"}): ${cwd}`
+    : "";
+  const modeLines: string[] = [];
+  if (task.readOnly) {
+    modeLines.push(`Mode: READ-ONLY. Do NOT create, edit, or delete any repository files.`);
+  } else if (task.ownedPaths && task.ownedPaths.length > 0 && !isWorktree) {
+    modeLines.push(
+      `Parallel shared-workspace scope — ONLY edit inside: ${task.ownedPaths.join(", ")}. Avoid running full builds that overwrite shared dist/.`
+    );
+  }
+
   if (isWarmSession) {
     return [
-      `Continue as the Support agent (DeepSeek) for task "${task.taskId}" (Round ${task.round}).`,
-      `Workspace: ${task.workspace}`,
+      `Continue as the Support agent (DeepSeek) on slot ${task.slot ?? "s1"} for task "${task.taskId}" (Round ${task.round}).`,
+      `Workspace (pass to tunnel MCP tools): ${task.workspace}`,
+      cwdLine,
       `Markdown handoff file: ${task.mdPath}`,
+      ...modeLines,
       noteLine,
       `Reminder: \`tunnel_read_task\` -> implement and verify -> \`tunnel_append_md\` with the 4 sections (### Summary, ### Changed Files, ### Verification, ### Review Notes) in concise English -> \`tunnel_send_ok\` with a one-line summary.`,
       `Batch edits per file (prefer 1-3 larger edits or full-file write over many tiny single-line edits) to stay fast.`,
@@ -175,13 +199,15 @@ export function buildDeepseekPrompt(
       .join("\n");
   }
   return [
-    `You are the Support agent (DeepSeek) in mcp-tunnel for task "${task.taskId}" (Round ${task.round}).`,
-    `Workspace: ${task.workspace}`,
+    `You are the Support agent (DeepSeek) in mcp-tunnel (slot ${task.slot ?? "s1"}) for task "${task.taskId}" (Round ${task.round}).`,
+    `Workspace (pass to tunnel MCP tools): ${task.workspace}`,
+    cwdLine,
     `Markdown handoff file: ${task.mdPath}`,
+    ...modeLines,
     noteLine,
     `MANDATORY procedure (in order):`,
     `1. Call MCP tool \`tunnel_read_task\` with task_id="${task.taskId}", workspace="${task.workspace}" (or read ${task.mdPath} directly) to see Neon's Round ${task.round} request.`,
-    `2. Implement the request in the workspace and run verification (build/test/lint where available). Batch edits per file (prefer 1-3 larger edits or full-file write over many tiny single-line edits) to stay fast.`,
+    `2. Implement the request in ${isWorktree ? "the execution worktree" : "the workspace"} and run verification (build/test/lint where available). Batch edits per file (prefer 1-3 larger edits or full-file write over many tiny single-line edits) to stay fast.`,
     `3. Call MCP tool \`tunnel_append_md\` with task_id="${task.taskId}", workspace="${task.workspace}" to append a concise, evidence-first report using exactly these 4 sections:`,
     `   - ### Summary`,
     `   - ### Changed Files`,
@@ -232,12 +258,47 @@ export class OpencodeRunner {
     return { models: available, skippedCooldowns };
   }
 
+  private isTaskActivelyRunning(t: TaskState): boolean {
+    if (t.status !== "running_support") return false;
+    if (t.activeRun?.pid) {
+      return isPidAlive(t.activeRun.pid);
+    }
+    const startedMs = Date.parse(t.activeRun?.startedAt ?? "");
+    return Number.isFinite(startedMs) && Date.now() - startedMs < 15_000;
+  }
+
+  public async getEffectiveMaxSlots(): Promise<{
+    maxSlots: number;
+    effectiveMaxSlots: number;
+    throttledReason?: string;
+  }> {
+    const primaryModel = this.config.modelChain[0];
+    if (primaryModel) {
+      const cd = await this.store.getActiveCooldown(primaryModel);
+      if (cd) {
+        return {
+          maxSlots: this.config.maxSlots,
+          effectiveMaxSlots: 1,
+          throttledReason: `${primaryModel} in cooldown until ${cd.until} (${cd.reason})`,
+        };
+      }
+    }
+    return {
+      maxSlots: this.config.maxSlots,
+      effectiveMaxSlots: this.config.maxSlots,
+    };
+  }
+
   public async dispatchInBackground(params: {
     taskId: string;
     workspace?: string;
     note?: string;
     overrideModel?: string;
     freshSession?: boolean;
+    slot?: SlotInput;
+    isolation?: IsolationMode;
+    readOnly?: boolean;
+    ownedPaths?: string[];
   }): Promise<{
     task: TaskState;
     plannedModels: string[];
@@ -249,10 +310,7 @@ export class OpencodeRunner {
       throw new Error(`Task "${current.taskId}" is already closed.`);
     }
 
-    if (
-      current.status === "running_support" &&
-      isPidAlive(current.activeRun?.pid)
-    ) {
+    if (this.isTaskActivelyRunning(current)) {
       throw new Error(
         `Task "${current.taskId}" already has an active OpenCode run (pid=${current.activeRun?.pid}).`
       );
@@ -267,6 +325,137 @@ export class OpencodeRunner {
       );
     }
 
+    const otherRunning = (
+      await this.store.getRunningTasksInWorkspace(current.workspace, current.taskId)
+    ).filter((t) => this.isTaskActivelyRunning(t));
+
+    const busySlots = new Set<TunnelSlot>(
+      otherRunning.map((t) => t.slot ?? t.activeRun?.slot ?? "s1")
+    );
+
+    const { effectiveMaxSlots, throttledReason } =
+      await this.getEffectiveMaxSlots();
+
+    const readOnly = params.readOnly ?? current.readOnly ?? false;
+    const ownedPaths = params.ownedPaths ?? current.ownedPaths;
+    const reqIsolation: IsolationMode =
+      params.isolation ?? current.isolation ?? "auto";
+    const reqSlot: SlotInput =
+      params.slot ??
+      (current.status !== "draft" && current.slot
+        ? current.slot
+        : current.requestedSlot ?? "auto");
+
+    // Deterministic slot selection: default always prefers s1 when idle; s2 only opens when s1 is busy (or explicit worktree).
+    let slot: TunnelSlot;
+    if (reqSlot === "auto") {
+      if (!busySlots.has("s1")) {
+        slot = "s1";
+      } else if (effectiveMaxSlots >= 2 && !busySlots.has("s2")) {
+        slot = "s2";
+      } else if (effectiveMaxSlots < 2 && throttledReason) {
+        throw new Error(
+          `Slot "s1" is busy and parallel slot "s2" is auto-throttled to 1 slot (${throttledReason}). Wait for s1 to finish.`
+        );
+      } else {
+        throw new Error(
+          `All tunnel slots (${effectiveMaxSlots}) are currently busy in "${current.workspace}". Wait for a running task to complete.`
+        );
+      }
+    } else if (reqSlot === "s1") {
+      if (busySlots.has("s1")) {
+        throw new Error(
+          `Slot "s1" is already busy in "${current.workspace}". Use slot="auto" or wait for s1.`
+        );
+      }
+      slot = "s1";
+    } else {
+      // reqSlot === "s2"
+      if (effectiveMaxSlots < 2) {
+        throw new Error(
+          throttledReason
+            ? `Slot "s2" is disabled while free model is in cooldown (${throttledReason}).`
+            : `Slot "s2" is disabled because TUNNEL_MAX_SLOTS=${this.config.maxSlots}.`
+        );
+      }
+      if (busySlots.has("s2")) {
+        throw new Error(`Slot "s2" is already busy in "${current.workspace}".`);
+      }
+      // Prevent opening cold s2 when s1 is idle unless continuing an existing s2 task or explicitly forcing worktree
+      if (
+        !busySlots.has("s1") &&
+        current.slot !== "s2" &&
+        reqIsolation !== "worktree"
+      ) {
+        slot = "s1";
+      } else {
+        slot = "s2";
+      }
+    }
+
+    // Deterministic zero-step isolation selection:
+    // - s1 always runs in main workspace ("shared")
+    // - s2 read-only runs in main workspace ("shared")
+    // - s2 write in Git repo automatically uses persistent worktree (<ws>/.tunnel/worktrees/s2)
+    // - s2 write in non-Git repo (or explicit shared) requires disjoint owned_paths vs any running shared write task
+    let resolvedIsolation: ResolvedIsolation = "shared";
+    let executionCwd = current.workspace;
+    let worktreeBranch: string | undefined = current.worktreeBranch;
+    let worktreeBaseCommit: string | undefined = current.worktreeBaseCommit;
+
+    if (slot === "s2") {
+      if (readOnly && reqIsolation !== "worktree") {
+        resolvedIsolation = "shared";
+        executionCwd = current.workspace;
+      } else if (
+        reqIsolation === "worktree" ||
+        (reqIsolation === "auto" && (await isGitRepo(current.workspace)))
+      ) {
+        resolvedIsolation = "worktree";
+        if (
+          current.status === "waiting_review" &&
+          current.resolvedIsolation === "worktree" &&
+          current.executionCwd &&
+          fs.existsSync(current.executionCwd)
+        ) {
+          // Multi-round continuation on the same s2 worktree task: keep existing uncommitted edits
+          executionCwd = current.executionCwd;
+        } else {
+          const wt = await ensurePersistentWorktree(current.workspace, "s2");
+          executionCwd = wt.worktreePath;
+          worktreeBranch = wt.branch;
+          worktreeBaseCommit = wt.baseCommit;
+        }
+      } else {
+        // Shared write mode on s2: guard against overlapping paths with running shared write tasks
+        const runningSharedWriters = otherRunning.filter(
+          (t) => !t.readOnly && t.resolvedIsolation !== "worktree"
+        );
+        if (runningSharedWriters.length > 0) {
+          if (!ownedPaths || ownedPaths.length === 0) {
+            throw new Error(
+              `Cannot run slot "s2" in shared write mode alongside active task "${runningSharedWriters[0].taskId}" without non-overlapping owned_paths (or initialize Git to use automatic worktree isolation).`
+            );
+          }
+          for (const other of runningSharedWriters) {
+            if (!other.ownedPaths || other.ownedPaths.length === 0) {
+              throw new Error(
+                `Cannot run slot "s2" in shared write mode because active task "${other.taskId}" has unrestricted workspace scope (missing owned_paths).`
+              );
+            }
+            const overlap = pathsOverlap(ownedPaths, other.ownedPaths);
+            if (overlap) {
+              throw new Error(
+                `Refusing concurrent shared write on slot "s2": owned_paths overlap with active task "${other.taskId}" (${overlap}).`
+              );
+            }
+          }
+        }
+        resolvedIsolation = "shared";
+        executionCwd = current.workspace;
+      }
+    }
+
     const { models, skippedCooldowns } = await this.selectCandidateModels(
       params.overrideModel
     );
@@ -279,6 +468,15 @@ export class OpencodeRunner {
         ...s,
         status: "running_support",
         round: nextRound,
+        requestedSlot: reqSlot,
+        slot,
+        isolation: reqIsolation,
+        resolvedIsolation,
+        executionCwd,
+        worktreeBranch,
+        worktreeBaseCommit,
+        readOnly,
+        ...(ownedPaths && ownedPaths.length > 0 ? { ownedPaths } : {}),
         lastError: undefined,
         lastReadOffsetByRole: {
           ...s.lastReadOffsetByRole,
@@ -289,6 +487,8 @@ export class OpencodeRunner {
           model: models[0],
           round: nextRound,
           mdSizeBeforeRun,
+          slot,
+          executionCwd,
         },
       })
     );
@@ -332,7 +532,8 @@ export class OpencodeRunner {
       const model = models[i];
       const hasNextModel = i + 1 < models.length;
 
-      // Priority: this task's session for the same model, then the sticky workspace session.
+      const taskSlot: TunnelSlot = task.slot ?? "s1";
+      // Priority: this task's session for the same model, then the sticky workspace+slot session.
       let sessionToUse: string | undefined;
       if (!params.freshSession) {
         if (
@@ -342,7 +543,7 @@ export class OpencodeRunner {
           sessionToUse = task.sessionId;
         } else {
           sessionToUse = (
-            await this.store.getWorkspaceSession(task.workspace, model)
+            await this.store.getWorkspaceSession(task.workspace, model, taskSlot)
           )?.sessionId;
         }
       }
@@ -351,7 +552,7 @@ export class OpencodeRunner {
 
       await this.appendLog(
         task.logPath,
-        `\n=== [Round ${task.round}] Starting OpenCode | model=${model} | session=${sessionToUse ?? "new"} | at=${new Date().toISOString()} ===\n`
+        `\n=== [Round ${task.round}] Starting OpenCode | slot=${taskSlot} | isolation=${task.resolvedIsolation ?? "shared"} | cwd=${task.executionCwd ?? task.workspace} | model=${model} | session=${sessionToUse ?? "new"} | at=${new Date().toISOString()} ===\n`
       );
 
       let result = await this.spawnSingleRun({
@@ -435,11 +636,16 @@ export class OpencodeRunner {
 
       if (ackedByDeepseek) {
         if (finalSessionId) {
-          await this.store.setWorkspaceSession(task.workspace, model, {
-            sessionId: finalSessionId,
-            lastTaskId: task.taskId,
-            lastCompactedAt: compactedAt,
-          });
+          await this.store.setWorkspaceSession(
+            task.workspace,
+            model,
+            {
+              sessionId: finalSessionId,
+              lastTaskId: task.taskId,
+              lastCompactedAt: compactedAt,
+            },
+            taskSlot
+          );
         }
         await this.store.updateTask(task.taskId, task.workspace, (s) => ({
           ...s,
@@ -504,11 +710,16 @@ export class OpencodeRunner {
         }
 
         if (finalSessionId) {
-          await this.store.setWorkspaceSession(task.workspace, model, {
-            sessionId: finalSessionId,
-            lastTaskId: task.taskId,
-            lastCompactedAt: compactedAt,
-          });
+          await this.store.setWorkspaceSession(
+            task.workspace,
+            model,
+            {
+              sessionId: finalSessionId,
+              lastTaskId: task.taskId,
+              lastCompactedAt: compactedAt,
+            },
+            taskSlot
+          );
         }
         await this.store.updateTask(task.taskId, task.workspace, (s) => ({
           ...s,
@@ -580,7 +791,7 @@ export class OpencodeRunner {
 
     return new Promise((resolve) => {
       const child = spawn(this.config.opencodeBin, args, {
-        cwd: params.task.workspace,
+        cwd: params.task.executionCwd ?? params.task.workspace,
         env: buildSpawnEnv(this.config.opencodeBin),
         stdio: ["ignore", "pipe", "pipe"],
       });

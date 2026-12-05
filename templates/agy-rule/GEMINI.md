@@ -6,4 +6,5 @@
   - **Nếu gặp timeout 300s hoặc kết quả thiếu chính xác:** tuyệt đối không gửi lại nguyên spec cũ — phải tách nhỏ phạm vi hơn nữa hoặc Neon tự làm phần đó.
 - Mọi nội dung trao đổi giữa Neon và DeepSeek qua `mcp-tunnel` (spec, feedback, summary) luôn viết bằng **tiếng Anh ngắn gọn** để tối ưu token.
 - Sau khi gửi `tunnel_send_ok` cho DeepSeek: luôn đẩy việc chờ xuống nền (`mcp-tunnel --wait` qua background task, không ngồi poll vòng lặp); tự quyết định xem có việc độc lập nào làm song song được (lên plan bước kế tiếp, đọc file không xung đột, chuẩn bị tiêu chí kiểm chứng) thì làm ngay trong lúc chờ, chỉ tuyệt đối không sửa trùng file DeepSeek đang xử lý.
+- Mặc định luôn chạy **1 slot (`s1`)**; chỉ mở song song slot thứ 2 (`s2`) khi `s1` đang bận, có việc thứ 2 **độc lập 100%** và đủ lớn (≥1–2 phút), và model free không cooldown 429 — `mcp-tunnel` sẽ tự cách ly `s2` bằng persistent worktree nếu có sửa code (`apply_slot`/`discard_slot` sau khi duyệt).
 - Tự làm trực tiếp các câu hỏi ngắn, sửa 1–2 dòng đơn giản, phần thiết kế/debug khó cần độ chính xác cao, hoặc khi `mcp-tunnel` không khả dụng.

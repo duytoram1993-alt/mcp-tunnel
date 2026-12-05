@@ -47,6 +47,7 @@ interface FileOverrides {
   defaultMaxRounds?: number;
   turnTimeoutSec?: number;
   idleTimeoutSec?: number;
+  maxSlots?: number;
   opencodeBin?: string;
   contextLimit?: number;
   compactThreshold?: number;
@@ -116,6 +117,10 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
     process.env.TUNNEL_IDLE_TIMEOUT_SEC ?? fileCfg.idleTimeoutSec ?? 180
   );
 
+  const maxSlots = Number(
+    process.env.TUNNEL_MAX_SLOTS ?? fileCfg.maxSlots ?? 2
+  );
+
   const opencodeBin = fileCfg.opencodeBin || resolveOpencodeBin();
 
   const contextLimit = Number(
@@ -142,6 +147,9 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
     idleTimeoutSec: Number.isFinite(idleTimeoutSec) && idleTimeoutSec >= 10
       ? idleTimeoutSec
       : 180,
+    maxSlots: Number.isFinite(maxSlots)
+      ? Math.min(2, Math.max(1, Math.floor(maxSlots)))
+      : 2,
     opencodeBin,
     globalStateDir,
     contextLimit:

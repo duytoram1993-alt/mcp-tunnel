@@ -5,16 +5,48 @@ import path from "node:path";
 import { withFileLock, writeFileAtomic } from "./lock.js";
 import { buildInitialMarkdown, getFileSize } from "./markdown.js";
 import type {
+  IsolationMode,
   ModelCooldown,
   QuotaState,
+  SlotInput,
   TaskIndexEntry,
   TaskIndexFile,
   TaskState,
   TaskStatus,
   TunnelConfig,
+  TunnelSlot,
   WorkspaceSessionRecord,
   WorkspaceSessionsFile,
 } from "./types.js";
+
+export function normalizeOwnedPath(p: string): string {
+  const cleaned = p
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\/+/, "")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
+  return cleaned === "." ? "" : cleaned;
+}
+
+export function pathsOverlap(pathsA: string[], pathsB: string[]): string | undefined {
+  const normA = pathsA.map(normalizeOwnedPath);
+  const normB = pathsB.map(normalizeOwnedPath);
+  for (const a of normA) {
+    for (const b of normB) {
+      if (a === "" || b === "") return a || b || ".";
+      if (a === b) return a;
+      if (a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) {
+        return `${a} <-> ${b}`;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function slotModelKey(slot: TunnelSlot, model: string): string {
+  return `${slot}::${model}`;
+}
 
 function sanitizeSlug(text: string): string {
   return text
@@ -76,6 +108,10 @@ export class TunnelStore {
     content: string;
     taskId?: string;
     maxRounds?: number;
+    slot?: SlotInput;
+    isolation?: IsolationMode;
+    readOnly?: boolean;
+    ownedPaths?: string[];
   }): Promise<TaskState> {
     const taskId = params.taskId?.trim() || generateTaskId(params.title);
     if (!/^[a-zA-Z0-9._-]+$/.test(taskId)) {
@@ -102,6 +138,10 @@ export class TunnelStore {
     await writeFileAtomic(paths.mdPath, initialMd);
     const mdSize = await getFileSize(paths.mdPath);
 
+    const normalizedOwned = params.ownedPaths
+      ?.map((p) => p.trim())
+      .filter(Boolean);
+
     const state: TaskState = {
       taskId,
       title: params.title,
@@ -112,6 +152,12 @@ export class TunnelStore {
       status: "draft",
       round: 1,
       maxRounds: params.maxRounds ?? this.config.defaultMaxRounds,
+      requestedSlot: params.slot ?? "auto",
+      isolation: params.isolation ?? "auto",
+      readOnly: params.readOnly ?? false,
+      ...(normalizedOwned && normalizedOwned.length > 0
+        ? { ownedPaths: normalizedOwned }
+        : {}),
       lastReadOffsetByRole: {
         neon: mdSize,
         deepseek: 0,
@@ -123,6 +169,31 @@ export class TunnelStore {
     await writeFileAtomic(paths.statePath, JSON.stringify(state, null, 2));
     await this.upsertIndex(state);
     return state;
+  }
+
+  public async getRunningTasksInWorkspace(
+    workspace: string,
+    excludeTaskId?: string
+  ): Promise<TaskState[]> {
+    const stateDir = path.join(path.resolve(workspace), ".tunnel", ".state");
+    if (!fs.existsSync(stateDir)) return [];
+
+    const files = await fsp.readdir(stateDir);
+    const running: TaskState[] = [];
+    for (const file of files) {
+      if (!file.endsWith(".json") || file === "sessions.json") continue;
+      try {
+        const raw = await fsp.readFile(path.join(stateDir, file), "utf8");
+        const task = JSON.parse(raw) as TaskState;
+        if (!task.taskId || task.taskId === excludeTaskId) continue;
+        if (task.status === "running_support") {
+          running.push(task);
+        }
+      } catch {
+        // Ignore unreadable/corrupt state files
+      }
+    }
+    return running;
   }
 
   public async resolveStatePath(
@@ -341,24 +412,37 @@ export class TunnelStore {
     try {
       const raw = await fsp.readFile(this.getSessionsPath(workspace), "utf8");
       const parsed = JSON.parse(raw) as WorkspaceSessionsFile;
-      return parsed && parsed.byModel ? parsed : { byModel: {} };
+      if (parsed && typeof parsed === "object") {
+        return {
+          byModel: parsed.byModel ?? {},
+          bySlotModel: parsed.bySlotModel ?? {},
+        };
+      }
+      return { byModel: {}, bySlotModel: {} };
     } catch {
-      return { byModel: {} };
+      return { byModel: {}, bySlotModel: {} };
     }
   }
 
   public async getWorkspaceSession(
     workspace: string,
-    model: string
+    model: string,
+    slot: TunnelSlot = "s1"
   ): Promise<WorkspaceSessionRecord | undefined> {
     const sessions = await this.getWorkspaceSessions(workspace);
-    return sessions.byModel[model];
+    const slotHit = sessions.bySlotModel?.[slotModelKey(slot, model)];
+    if (slotHit) return slotHit;
+    if (slot === "s1") {
+      return sessions.byModel[model];
+    }
+    return undefined;
   }
 
   public async setWorkspaceSession(
     workspace: string,
     model: string,
-    record: { sessionId: string; lastTaskId?: string; lastCompactedAt?: string }
+    record: { sessionId: string; lastTaskId?: string; lastCompactedAt?: string },
+    slot: TunnelSlot = "s1"
   ): Promise<WorkspaceSessionRecord> {
     const sessionsPath = this.getSessionsPath(workspace);
     return withFileLock(sessionsPath, async () => {
@@ -366,6 +450,7 @@ export class TunnelStore {
       const entry: WorkspaceSessionRecord = {
         sessionId: record.sessionId,
         model,
+        slot,
         updatedAt: new Date().toISOString(),
         ...(record.lastTaskId !== undefined
           ? { lastTaskId: record.lastTaskId }
@@ -374,7 +459,11 @@ export class TunnelStore {
           ? { lastCompactedAt: record.lastCompactedAt }
           : {}),
       };
-      sessions.byModel[model] = entry;
+      if (!sessions.bySlotModel) sessions.bySlotModel = {};
+      sessions.bySlotModel[slotModelKey(slot, model)] = entry;
+      if (slot === "s1") {
+        sessions.byModel[model] = entry;
+      }
       await writeFileAtomic(
         sessionsPath,
         JSON.stringify(sessions, null, 2)
@@ -385,16 +474,34 @@ export class TunnelStore {
 
   public async clearWorkspaceSession(
     workspace: string,
-    model?: string
+    model?: string,
+    slot?: TunnelSlot
   ): Promise<WorkspaceSessionsFile> {
     const sessionsPath = this.getSessionsPath(workspace);
     return withFileLock(sessionsPath, async () => {
       const sessions = await this.getWorkspaceSessions(workspace);
-      if (model) {
+      if (!sessions.bySlotModel) sessions.bySlotModel = {};
+
+      if (slot && model) {
+        delete sessions.bySlotModel[slotModelKey(slot, model)];
+        if (slot === "s1") delete sessions.byModel[model];
+      } else if (slot) {
+        const prefix = `${slot}::`;
+        for (const key of Object.keys(sessions.bySlotModel)) {
+          if (key.startsWith(prefix)) delete sessions.bySlotModel[key];
+        }
+        if (slot === "s1") sessions.byModel = {};
+      } else if (model) {
         delete sessions.byModel[model];
+        const suffix = `::${model}`;
+        for (const key of Object.keys(sessions.bySlotModel)) {
+          if (key.endsWith(suffix)) delete sessions.bySlotModel[key];
+        }
       } else {
         sessions.byModel = {};
+        sessions.bySlotModel = {};
       }
+
       await writeFileAtomic(
         sessionsPath,
         JSON.stringify(sessions, null, 2)

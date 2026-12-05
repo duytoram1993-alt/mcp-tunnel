@@ -8,7 +8,12 @@ import {
 } from "./markdown.js";
 import { isPidAlive, OpencodeRunner } from "./opencode-runner.js";
 import { TunnelStore } from "./store.js";
-import type { TunnelConfig, TunnelRole } from "./types.js";
+import type { TunnelConfig, TunnelRole, TunnelSlot } from "./types.js";
+import {
+  applySlotToWorkspace,
+  discardSlotChanges,
+  getWorktreeStatus,
+} from "./worktree.js";
 
 function okJson(data: unknown) {
   return {
@@ -60,6 +65,22 @@ export function registerTunnelTools(
         .max(20)
         .optional()
         .describe("Max handoff rounds (default from config, 5)."),
+      slot: z
+        .enum(["auto", "s1", "s2"])
+        .optional()
+        .describe("Execution slot (default 'auto': always uses s1 when idle, opens s2 only when s1 is busy)."),
+      isolation: z
+        .enum(["auto", "shared", "worktree"])
+        .optional()
+        .describe("Workspace isolation (default 'auto': s1 shared, s2 read-only shared, s2 write persistent worktree in Git repos)."),
+      read_only: z
+        .boolean()
+        .optional()
+        .describe("Set true for read-only audit/research tasks (allows s2 shared without worktree)."),
+      owned_paths: z
+        .array(z.string())
+        .optional()
+        .describe("Relative paths owned by this task (enforced for concurrent shared-mode writes)."),
     },
     async (args) => {
       try {
@@ -69,11 +90,18 @@ export function registerTunnelTools(
           content: args.content,
           taskId: args.task_id,
           maxRounds: args.max_rounds,
+          slot: args.slot,
+          isolation: args.isolation,
+          readOnly: args.read_only,
+          ownedPaths: args.owned_paths,
         });
         return okJson({
           task_id: task.taskId,
           status: task.status,
           round: task.round,
+          requested_slot: task.requestedSlot,
+          isolation: task.isolation,
+          read_only: task.readOnly,
           md_path: task.mdPath,
           next_step: `Call tunnel_send_ok(task_id="${task.taskId}", workspace="${task.workspace}") to dispatch to DeepSeek.`,
         });
@@ -167,6 +195,22 @@ export function registerTunnelTools(
         .boolean()
         .optional()
         .describe("Start a fresh OpenCode session instead of resuming."),
+      slot: z
+        .enum(["auto", "s1", "s2"])
+        .optional()
+        .describe("Optional slot override (Neon side only)."),
+      isolation: z
+        .enum(["auto", "shared", "worktree"])
+        .optional()
+        .describe("Optional isolation override (Neon side only)."),
+      read_only: z
+        .boolean()
+        .optional()
+        .describe("Optional read-only flag override (Neon side only)."),
+      owned_paths: z
+        .array(z.string())
+        .optional()
+        .describe("Optional owned_paths override (Neon side only)."),
     },
     async (args) => {
       try {
@@ -180,6 +224,10 @@ export function registerTunnelTools(
               note: args.summary,
               overrideModel: args.model,
               freshSession: args.fresh_session,
+              slot: args.slot,
+              isolation: args.isolation,
+              readOnly: args.read_only,
+              ownedPaths: args.owned_paths,
             });
 
           return okJson({
@@ -187,11 +235,15 @@ export function registerTunnelTools(
             task_id: task.taskId,
             status: task.status,
             round: task.round,
+            slot: task.slot,
+            resolved_isolation: task.resolvedIsolation,
+            execution_cwd: task.executionCwd,
+            worktree_branch: task.worktreeBranch,
             planned_models: plannedModels,
             skipped_cooldowns: skippedCooldowns,
             md_path: task.mdPath,
             log_path: task.logPath,
-            next_step: `Call tunnel_wait_reply(task_id="${task.taskId}", workspace="${task.workspace}") to wait for DeepSeek's ok and get only the new Markdown delta.`,
+            next_step: `Launch background --wait for task_id="${task.taskId}" (or call tunnel_wait_reply) to receive the new Markdown delta.`,
           });
         }
 
@@ -306,10 +358,25 @@ export function registerTunnelTools(
           },
         }));
 
+        let worktreeChangedFiles: string[] | undefined;
+        if (state.resolvedIsolation === "worktree" && state.executionCwd) {
+          try {
+            const wtStatus = await getWorktreeStatus(state.executionCwd);
+            worktreeChangedFiles = wtStatus.changedFiles;
+          } catch {
+            // Best-effort status inspection
+          }
+        }
+
         return okJson({
           ready: true,
           status: state.status,
           round: state.round,
+          slot: state.slot ?? "s1",
+          resolved_isolation: state.resolvedIsolation ?? "shared",
+          execution_cwd: state.executionCwd ?? state.workspace,
+          worktree_branch: state.worktreeBranch,
+          worktree_changed_files: worktreeChangedFiles,
           model_used: state.lastAck?.modelUsed ?? state.lastModelUsed,
           fallback_reason:
             state.lastAck?.fallbackReason ?? state.fallbackReason,
@@ -389,7 +456,7 @@ export function registerTunnelTools(
   // 6. tunnel_manage_tasks
   server.tool(
     "tunnel_manage_tasks",
-    "Manage tunnel tasks and quota state: list tasks, inspect status, close a task, compact a task session, view/reset workspace sticky sessions, view quota cooldowns, or clear cooldowns.",
+    "Manage tunnel tasks, parallel worktree slots, sessions, and quota state.",
     {
       action: z
         .enum([
@@ -399,6 +466,8 @@ export function registerTunnelTools(
           "compact",
           "session_status",
           "reset_session",
+          "apply_slot",
+          "discard_slot",
           "quota_status",
           "clear_cooldown",
         ])
@@ -407,7 +476,11 @@ export function registerTunnelTools(
         .string()
         .optional()
         .describe("Required for 'status', 'close', and 'compact'."),
-      workspace: z.string().optional().describe("Optional workspace filter/path."),
+      workspace: z.string().optional().describe("Workspace path (required for session/slot actions)."),
+      slot: z
+        .enum(["s1", "s2"])
+        .optional()
+        .describe("Target slot for 'reset_session', 'apply_slot', or 'discard_slot' (defaults to 's2' for worktree actions)."),
       status_filter: z
         .enum(["draft", "running_support", "waiting_review", "closed", "error"])
         .optional()
@@ -419,7 +492,7 @@ export function registerTunnelTools(
       model: z
         .string()
         .optional()
-        .describe("Specific model to clear when action='clear_cooldown'."),
+        .describe("Specific model to clear when action='clear_cooldown' or 'reset_session'."),
     },
     async (args) => {
       try {
@@ -516,6 +589,7 @@ export function registerTunnelTools(
             return okJson({
               workspace: args.workspace,
               sessions: sessions.byModel,
+              sessions_by_slot: sessions.bySlotModel ?? {},
             });
           }
           case "reset_session": {
@@ -524,16 +598,44 @@ export function registerTunnelTools(
             }
             const sessions = await store.clearWorkspaceSession(
               args.workspace,
-              args.model
+              args.model,
+              args.slot
             );
             return okJson({
               workspace: args.workspace,
-              cleared: args.model ?? "all",
+              cleared_slot: args.slot ?? "all",
+              cleared_model: args.model ?? "all",
               sessions: sessions.byModel,
+              sessions_by_slot: sessions.bySlotModel ?? {},
+            });
+          }
+          case "apply_slot": {
+            if (!args.workspace) {
+              return errText("workspace is required for action='apply_slot'");
+            }
+            const targetSlot: TunnelSlot = args.slot ?? "s2";
+            const result = await applySlotToWorkspace(args.workspace, targetSlot);
+            return okJson({
+              workspace: args.workspace,
+              slot: targetSlot,
+              ...result,
+            });
+          }
+          case "discard_slot": {
+            if (!args.workspace) {
+              return errText("workspace is required for action='discard_slot'");
+            }
+            const targetSlot: TunnelSlot = args.slot ?? "s2";
+            const result = await discardSlotChanges(args.workspace, targetSlot);
+            return okJson({
+              workspace: args.workspace,
+              slot: targetSlot,
+              ...result,
             });
           }
           case "quota_status": {
             const quota = await store.getQuotaState();
+            const slotInfo = await runner.getEffectiveMaxSlots();
             return okJson({
               model_chain: config.modelChain,
               allow_paid_fallback: config.allowPaidFallback,
@@ -542,6 +644,9 @@ export function registerTunnelTools(
               compact_threshold: config.compactThreshold,
               turn_timeout_sec: config.turnTimeoutSec,
               idle_timeout_sec: config.idleTimeoutSec,
+              max_slots: slotInfo.maxSlots,
+              effective_max_slots: slotInfo.effectiveMaxSlots,
+              slot_throttled_reason: slotInfo.throttledReason,
               cooldowns: quota.cooldowns,
             });
           }

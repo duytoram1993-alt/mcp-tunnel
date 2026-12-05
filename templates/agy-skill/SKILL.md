@@ -24,7 +24,20 @@ Use `mcp-tunnel` to offload **well-scoped light-to-medium** coding, test writing
 ### Hard Per-Round Scope Limits
 - Target **1 focused objective** and **≤ 3 files** (or a single self-contained module) per round so DeepSeek finishes well under the 300s turn limit.
 - Always list **exact relative file paths** and **concrete verification commands/criteria** — never send open-ended "inspect the whole repo and refactor everything" prompts.
-- **On 300s timeout or low-accuracy output:** NEVER resend the same heavy spec unchanged. Immediately narrow scope, split into smaller rounds, or take over directly on Neon.
+- **On timeout or low-accuracy output:** NEVER resend the same heavy spec unchanged. Immediately narrow scope, split into smaller rounds, or take over directly on Neon.
+
+### Parallel Slot Gate (Default = 1 Slot `s1`; Max 2 Slots `s1` + `s2`)
+- **Default is ALWAYS 1 slot (`s1`, main workspace).** Never open `s2` when `s1` is idle.
+- Only dispatch a 2nd parallel task (`slot="auto"`, which assigns `s2`) when **ALL 3** hold:
+  1. **100% independent**: Task 2 does not depend on Task 1's output/interfaces/files.
+  2. **Worth parallelizing**: Each task is medium-sized (estimated ≥1–2 min); never split a trivial 30s task across 2 slots.
+  3. **`s1` is actively running** and the free model is not in 429 cooldown (`mcp-tunnel` auto-throttles to 1 slot during cooldown).
+- **Zero-step automatic isolation (`isolation="auto"`, default)**:
+  - `s1` runs in the main workspace (`shared`).
+  - `s2` with `read_only=true` runs in `shared` (no worktree/merge needed).
+  - `s2` with file edits in a Git repo **automatically runs in persistent worktree** `<workspace>/.tunnel/worktrees/s2` (branch `tunnel/s2`, auto-symlinked `node_modules`, auto-synced to `HEAD`, separate sticky session `s2::<model>`).
+  - After reviewing `s2`, merge cleanly via `tunnel_manage_tasks(action="apply_slot", workspace=..., slot="s2")` (or `action="discard_slot"` to drop).
+  - In non-Git workspaces, pass disjoint `owned_paths` on both tasks for `shared` writes.
 
 ## Mandatory Language & Cache-Hit Rules (Token Savings)
 - **Always communicate with DeepSeek strictly in concise English** across `tunnel_create_task`, `tunnel_append_md`, and `tunnel_send_ok` (even when chatting with the user in Vietnamese).
@@ -84,8 +97,9 @@ When the background `--wait` notification arrives, inspect the returned JSON (`d
   - Call `tunnel_manage_tasks(action="close", task_id=..., workspace=..., verdict="approved")` and move directly into the next slice you already planned!
 
 ## Troubleshooting, Quota, Sessions & Manual Compaction
-- Check active cooldowns & context settings: `tunnel_manage_tasks(action="quota_status")`.
+- Check active cooldowns, timeouts & effective slot cap: `tunnel_manage_tasks(action="quota_status")`.
 - Reset free-model cooldown manually: `tunnel_manage_tasks(action="clear_cooldown")`.
-- Inspect/reset sticky workspace sessions: `tunnel_manage_tasks(action="session_status" | "reset_session", workspace=...)`.
+- Inspect/reset sticky workspace sessions (all or per `slot`): `tunnel_manage_tasks(action="session_status" | "reset_session", workspace=..., slot?)`.
+- Apply or discard `s2` persistent worktree edits: `tunnel_manage_tasks(action="apply_slot" | "discard_slot", workspace=..., slot="s2")`.
 - Trigger manual session compaction anytime: `tunnel_manage_tasks(action="compact", task_id=..., workspace=...)`.
 - If `status: "error"`, inspect `error` and read `log_path` before retrying.

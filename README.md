@@ -24,6 +24,10 @@ tunnel_wait_reply ◄── trả CHỈ phần Markdown mới viết nối ◄�
 - **Sticky Workspace Session (Giữ Prompt Cache Hit cao)**: `mcp-tunnel` lưu sticky session theo từng cặp `(workspace, model)` tại `<workspace>/.tunnel/.state/sessions.json`. Các task nối tiếp trong cùng dự án sẽ **tự động tái sử dụng đúng session OpenCode đang ấm cache** (kèm prompt tiếp nối ngắn gọn) thay vì mở session mới liên tục, giúp giảm mạnh cache miss và hạn chế lỗi 429. Model free và model fallback giữ 2 sticky session riêng nên không làm hỏng cache của nhau.
 - **Proactive Auto-Compact (>= 75%)**: Sau mỗi lượt chạy, `mcp-tunnel` đọc số token thực tế từ sự kiện `step_finish` của OpenCode. Nếu context đạt **>= 75%** của `TUNNEL_CONTEXT_LIMIT` (mặc định `150,000 / 200,000` tokens), `mcp-tunnel` lập tức gọi ngầm `opencode api session.compact` ngay khi xong lượt (không chặn Neon) để giữ nguyên session đó nhưng nhẹ context, không phải chờ chạm 200k mới compact.
 - **Background Wait (`--wait`) & làm việc song song**: Sau `tunnel_send_ok`, `agy` có thể chạy `node dist/index.js --wait <task_id> --workspace <ws> --timeout 600` dưới nền (0 token polling, tự đánh thức khi DeepSeek báo `ok`) để Neon lập tức lên plan/xử lý việc độc lập kế tiếp trong lúc DeepSeek đang code.
+- **2 Sticky Slots song song (`s1` + `s2`) & Auto-Worktree 0-bước**: Mặc định luôn chạy 1 slot `s1` trên workspace chính. Khi `s1` đang bận (và model free không cooldown 429), task thứ 2 tự gán `s2` với sticky session riêng `s2::<model>`:
+  - `read_only=true` → tự chạy `shared` (không cần merge).
+  - Có sửa code trong Git repo → tự tách vào **Persistent Worktree** `<workspace>/.tunnel/worktrees/s2` (nhánh `tunnel/s2`, tự symlink `node_modules`, tự sync `HEAD`), sau khi duyệt gọi `apply_slot` hoặc `discard_slot`.
+  - Workspace không có Git → bắt buộc `owned_paths` không trùng nhau mới cho chạy song song.
 
 ## Bộ 6 MCP Tools
 
@@ -34,7 +38,7 @@ tunnel_wait_reply ◄── trả CHỈ phần Markdown mới viết nối ◄�
 | `tunnel_send_ok` | Cả 2 bên | Neon: kích hoạt `opencode run` ngầm; DeepSeek: báo hoàn thành cho Neon |
 | `tunnel_wait_reply` | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** + session/context telemetry |
 | `tunnel_read_task` | Cả 2 bên | Đọc phần mới kể từ lần đọc trước (`only_new=true`) hoặc toàn bộ file |
-| `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `compact`, `session_status`, `reset_session`, `quota_status`, `clear_cooldown` |
+| `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `compact`, `session_status`, `reset_session`, `apply_slot`, `discard_slot`, `quota_status`, `clear_cooldown` |
 
 ## Cài đặt nhanh
 
@@ -83,6 +87,7 @@ Xem hướng dẫn tự cài đầy đủ cho DeepSeek tại **[INSTALL_OPENCODE
 | `TUNNEL_MAX_ROUNDS` | `5` | Số vòng trao đổi tối đa cho 1 task |
 | `TUNNEL_TURN_TIMEOUT_SEC` | `600` | Trần timeout tổng tối đa (giây) cho 1 lượt `opencode run` |
 | `TUNNEL_IDLE_TIMEOUT_SEC` | `180` | Idle/stall timeout (giây): tự reset mỗi khi có output mới; chỉ kill sớm nếu đứng im không có byte nào |
+| `TUNNEL_MAX_SLOTS` | `2` | Số slot song song tối đa (`1` hoặc `2`; tự hạ về `1` khi model free cooldown 429) |
 | `TUNNEL_CONTEXT_LIMIT` | `200000` | Giới hạn context window (tokens) của model support |
 | `TUNNEL_COMPACT_THRESHOLD` | `0.75` | Ngưỡng tỉ lệ context (0.1–0.99) tự kích hoạt `session.compact` ngầm sau mỗi lượt |
 | `OPENCODE_BIN` | tự dò `~/.opencode/bin/opencode` | Đường dẫn binary `opencode` |

@@ -6,6 +6,7 @@ import { readMarkdownSlice } from "./markdown.js";
 import { isPidAlive, OpencodeRunner } from "./opencode-runner.js";
 import { TunnelStore } from "./store.js";
 import { registerTunnelTools } from "./tools.js";
+import { getWorktreeStatus } from "./worktree.js";
 
 function argValue(argv: string[], flag: string): string | undefined {
   const idx = argv.indexOf(flag);
@@ -86,11 +87,26 @@ async function runWaitMode(argv: string[]): Promise<number> {
       },
     }));
 
+    let worktreeChangedFiles: string[] | undefined;
+    if (state.resolvedIsolation === "worktree" && state.executionCwd) {
+      try {
+        const wtStatus = await getWorktreeStatus(state.executionCwd);
+        worktreeChangedFiles = wtStatus.changedFiles;
+      } catch {
+        // Best-effort status inspection
+      }
+    }
+
     printJson({
       ready: true,
       status: state.status,
       task_id: state.taskId,
       round: state.round,
+      slot: state.slot ?? "s1",
+      resolved_isolation: state.resolvedIsolation ?? "shared",
+      execution_cwd: state.executionCwd ?? state.workspace,
+      worktree_branch: state.worktreeBranch,
+      worktree_changed_files: worktreeChangedFiles,
       model_used: state.lastAck?.modelUsed ?? state.lastModelUsed,
       fallback_reason: state.lastAck?.fallbackReason ?? state.fallbackReason,
       auto_ack: state.lastAck?.autoAck ?? false,

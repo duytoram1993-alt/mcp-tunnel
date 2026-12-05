@@ -5,6 +5,8 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { appendMarkdownTurn, formatTurnBlock, readMarkdownSlice } from "../markdown.js";
 import {
   buildDeepseekPrompt,
@@ -12,8 +14,15 @@ import {
   extractJsonEventInfo,
   OpencodeRunner,
 } from "../opencode-runner.js";
-import { TunnelStore } from "../store.js";
+import { pathsOverlap, TunnelStore } from "../store.js";
 import type { TaskState, TunnelConfig } from "../types.js";
+import {
+  applySlotToWorkspace,
+  discardSlotChanges,
+  getWorktreeStatus,
+} from "../worktree.js";
+
+const execFileAsync = promisify(execFile);
 
 async function makeTempDir(prefix: string): Promise<string> {
   return fsp.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -28,6 +37,7 @@ function makeConfig(globalStateDir: string, opencodeBin: string): TunnelConfig {
     defaultMaxRounds: 5,
     turnTimeoutSec: 30,
     idleTimeoutSec: 30,
+    maxSlots: 2,
     opencodeBin,
     globalStateDir,
     contextLimit: 200_000,
@@ -870,6 +880,314 @@ setTimeout(() => {}, 60_000);
     assert.equal(state.status, "error");
     assert.match(state.lastError ?? "", /stalled.*1s/i);
     assert.ok(elapsedMs < 6_000, `Expected stall kill <6s, got ${elapsedMs}ms`);
+  } finally {
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+async function initTempGitRepo(dir: string): Promise<void> {
+  await execFileAsync("git", ["init", "-b", "main"], { cwd: dir });
+  await execFileAsync("git", ["config", "user.name", "Test User"], { cwd: dir });
+  await execFileAsync("git", ["config", "user.email", "test@example.com"], {
+    cwd: dir,
+  });
+  await fsp.writeFile(path.join(dir, ".gitignore"), ".tunnel/\nnode_modules/\n");
+  await fsp.writeFile(path.join(dir, "hello.txt"), "line1\nline2\n");
+  await execFileAsync("git", ["add", "."], { cwd: dir });
+  await execFileAsync("git", ["commit", "-m", "init"], { cwd: dir });
+}
+
+test("pathsOverlap accurately detects identical, nested, and disjoint paths", () => {
+  assert.ok(pathsOverlap(["src/auth"], ["src/auth/login.ts"]));
+  assert.ok(pathsOverlap(["./src/a.ts"], ["src/a.ts"]));
+  assert.ok(pathsOverlap(["."], ["src/b.ts"]));
+  assert.equal(pathsOverlap(["src/auth/"], ["src/billing/"]), undefined);
+  assert.equal(pathsOverlap(["src/auth.ts"], ["src/auth-helper.ts"]), undefined);
+});
+
+test("parallel s1 + s2 in git repo auto-isolates s2 in persistent worktree, preserves s2 sticky session, and applies cleanly", async () => {
+  const ws = await makeTempDir("tunnel-ws-parallel-git-");
+  const globalDir = await makeTempDir("tunnel-global-parallel-git-");
+  const mockBin = path.join(globalDir, "mock-parallel.mjs");
+  const releaseFlag = path.join(globalDir, "release-s1");
+
+  // Mock opencode:
+  // - If running in main workspace (s1), waits until releaseFlag appears (to stay busy while s2 runs!)
+  // - If running in worktree (s2), creates feature-s2.txt & edits hello.txt in its cwd, then exits immediately.
+  const mockScript = `#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+const cwd = process.cwd();
+const args = process.argv.slice(2);
+const sesIdx = args.indexOf("--session");
+const incomingSes = sesIdx >= 0 ? args[sesIdx + 1] : null;
+const isWorktree = cwd.includes(".tunnel/worktrees/s2");
+
+if (!isWorktree) {
+  const check = () => {
+    if (fs.existsSync(${JSON.stringify(releaseFlag)})) {
+      console.log(JSON.stringify({ type: "text", sessionID: incomingSes || "ses_s1_main", part: { text: "s1 done" } }));
+      process.exit(0);
+    }
+    setTimeout(check, 50);
+  };
+  check();
+} else {
+  const prompt = args[args.length - 1] || "";
+  if (prompt.includes("Round 1") && !incomingSes) {
+    fs.writeFileSync(path.join(cwd, "feature-s2.txt"), "from s2 worktree\\n");
+    fs.writeFileSync(path.join(cwd, "hello.txt"), "line1\\nline2-edited-by-s2\\n");
+  }
+  console.log(JSON.stringify({ type: "text", sessionID: incomingSes || "ses_s2_wt", part: { text: "s2 done in worktree" } }));
+  process.exit(0);
+}
+`;
+
+  try {
+    await initTempGitRepo(ws);
+    await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+    const config = makeConfig(globalDir, mockBin);
+    const store = new TunnelStore(config);
+    const runner = new OpencodeRunner(config, store);
+
+    // 1. Dispatch Task 1 (slot=auto -> MUST pick s1 in shared main workspace)
+    const t1 = await store.createTask({
+      workspace: ws,
+      title: "Task on s1",
+      content: "### Goal\n- Work on s1",
+    });
+    const d1 = await runner.dispatchInBackground({ taskId: t1.taskId, workspace: ws });
+    assert.equal(d1.task.slot, "s1");
+    assert.equal(d1.task.resolvedIsolation, "shared");
+    assert.equal(d1.task.executionCwd, ws);
+
+    // 2. While s1 is busy, dispatch Task 2 (slot=auto, write -> MUST pick s2 + persistent worktree)
+    const t2 = await store.createTask({
+      workspace: ws,
+      title: "Parallel task on s2",
+      content: "### Goal\n- Work in isolated s2 worktree",
+    });
+    const d2 = await runner.dispatchInBackground({ taskId: t2.taskId, workspace: ws });
+    assert.equal(d2.task.slot, "s2");
+    assert.equal(d2.task.resolvedIsolation, "worktree");
+    assert.equal(d2.task.worktreeBranch, "tunnel/s2");
+    assert.ok(d2.task.executionCwd?.endsWith(path.join(".tunnel", "worktrees", "s2")));
+
+    const w2 = await store.waitForState(
+      t2.taskId,
+      ws,
+      (s) => s.status !== "running_support",
+      15_000
+    );
+    assert.equal(w2.matched, true);
+    assert.equal(w2.state.status, "waiting_review");
+    assert.equal(w2.state.sessionId, "ses_s2_wt");
+
+    // Verify main workspace was NOT touched by s2!
+    assert.equal(fs.existsSync(path.join(ws, "feature-s2.txt")), false);
+    assert.equal(await fsp.readFile(path.join(ws, "hello.txt"), "utf8"), "line1\nline2\n");
+
+    // Verify worktree status sees both files
+    const wtStatus = await getWorktreeStatus(d2.task.executionCwd!);
+    assert.equal(wtStatus.dirty, true);
+    assert.deepEqual(wtStatus.changedFiles.sort(), ["feature-s2.txt", "hello.txt"]);
+
+    // Apply s2 patch cleanly to main workspace
+    const applied = await applySlotToWorkspace(ws, "s2");
+    assert.equal(applied.applied, true);
+    assert.equal(
+      await fsp.readFile(path.join(ws, "feature-s2.txt"), "utf8"),
+      "from s2 worktree\n"
+    );
+    assert.equal(
+      await fsp.readFile(path.join(ws, "hello.txt"), "utf8"),
+      "line1\nline2-edited-by-s2\n"
+    );
+
+    // Worktree s2 should now be clean for next parallel task
+    const wtAfter = await getWorktreeStatus(d2.task.executionCwd!);
+    assert.equal(wtAfter.dirty, false);
+
+    // 3. Dispatch a SECOND parallel task on s2 while s1 is STILL running -> MUST reuse ses_s2_wt!
+    const t3 = await store.createTask({
+      workspace: ws,
+      title: "Second parallel task on s2",
+      content: "### Goal\n- Reuse s2 sticky session",
+    });
+    const d3 = await runner.dispatchInBackground({ taskId: t3.taskId, workspace: ws });
+    assert.equal(d3.task.slot, "s2");
+    assert.equal(d3.task.resolvedIsolation, "worktree");
+    const w3 = await store.waitForState(
+      t3.taskId,
+      ws,
+      (s) => s.status !== "running_support",
+      15_000
+    );
+    assert.equal(w3.state.status, "waiting_review");
+    assert.equal(w3.state.sessionId, "ses_s2_wt");
+    assert.equal(w3.state.sessionReused, true);
+
+    // Release s1 and confirm it finishes cleanly too
+    await fsp.writeFile(releaseFlag, "go");
+    const w1 = await store.waitForState(
+      t1.taskId,
+      ws,
+      (s) => s.status !== "running_support",
+      15_000
+    );
+    assert.equal(w1.state.status, "waiting_review");
+    assert.equal(w1.state.sessionId, "ses_s1_main");
+  } finally {
+    await fsp.writeFile(releaseFlag, "go").catch(() => {});
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+test("s2 read_only runs shared without worktree; non-git shared writes enforce owned_paths; 429 cooldown throttles to 1 slot", async () => {
+  const ws = await makeTempDir("tunnel-ws-nongit-");
+  const globalDir = await makeTempDir("tunnel-global-nongit-");
+  const mockBin = path.join(globalDir, "mock-hold.mjs");
+  const releaseFlag = path.join(globalDir, "release");
+
+  const mockScript = `#!/usr/bin/env node
+import fs from "node:fs";
+const check = () => {
+  if (fs.existsSync(${JSON.stringify(releaseFlag)})) {
+    console.log(JSON.stringify({ type: "text", sessionID: "ses_hold", part: { text: "ok" } }));
+    process.exit(0);
+  }
+  setTimeout(check, 50);
+};
+check();
+`;
+
+  try {
+    await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+    const config = makeConfig(globalDir, mockBin);
+    const store = new TunnelStore(config);
+    const runner = new OpencodeRunner(config, store);
+
+    // Start s1 with ownedPaths=["src/auth/"]
+    const t1 = await store.createTask({
+      workspace: ws,
+      title: "s1 writer",
+      content: "### Goal\n- Edit auth",
+      ownedPaths: ["src/auth/"],
+    });
+    const d1 = await runner.dispatchInBackground({ taskId: t1.taskId, workspace: ws });
+    assert.equal(d1.task.slot, "s1");
+
+    // Overlapping owned_paths on s2 in non-git workspace -> REJECTED
+    const tOverlap = await store.createTask({
+      workspace: ws,
+      title: "s2 overlapping",
+      content: "### Goal\n- Edit auth login",
+      ownedPaths: ["src/auth/login.ts"],
+    });
+    await assert.rejects(
+      () => runner.dispatchInBackground({ taskId: tOverlap.taskId, workspace: ws }),
+      /overlap/i
+    );
+
+    // Read-only on s2 -> ALLOWED in shared mode without worktree
+    const tRo = await store.createTask({
+      workspace: ws,
+      title: "s2 read-only audit",
+      content: "### Goal\n- Read-only audit",
+      readOnly: true,
+    });
+    const dRo = await runner.dispatchInBackground({ taskId: tRo.taskId, workspace: ws });
+    assert.equal(dRo.task.slot, "s2");
+    assert.equal(dRo.task.resolvedIsolation, "shared");
+    assert.equal(dRo.task.executionCwd, ws);
+
+    // Release both running tasks
+    await fsp.writeFile(releaseFlag, "go");
+    await store.waitForState(t1.taskId, ws, (s) => s.status !== "running_support", 10_000);
+    await store.waitForState(tRo.taskId, ws, (s) => s.status !== "running_support", 10_000);
+    await fsp.unlink(releaseFlag);
+
+    // Now simulate 429 cooldown on primary free model -> effectiveMaxSlots MUST drop to 1!
+    await store.setModelCooldown("opencode/deepseek-v4.1-flash-free", 30, "http_429");
+    const slotInfo = await runner.getEffectiveMaxSlots();
+    assert.equal(slotInfo.effectiveMaxSlots, 1);
+
+    const tA = await store.createTask({
+      workspace: ws,
+      title: "Cooldown s1",
+      content: "### Goal\n- Run on s1",
+    });
+    await runner.dispatchInBackground({ taskId: tA.taskId, workspace: ws });
+
+    const tB = await store.createTask({
+      workspace: ws,
+      title: "Cooldown blocked s2",
+      content: "### Goal\n- Should be blocked while free is in cooldown",
+    });
+    await assert.rejects(
+      () => runner.dispatchInBackground({ taskId: tB.taskId, workspace: ws }),
+      /throttled|cooldown/i
+    );
+
+    // Cleanly release and wait for tA before removing temp workspace
+    await fsp.writeFile(releaseFlag, "go");
+    await store.waitForState(tA.taskId, ws, (s) => s.status !== "running_support", 10_000);
+  } finally {
+    await fsp.writeFile(releaseFlag, "go").catch(() => {});
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+test("applySlotToWorkspace detects conflicts safely without corrupting main workspace and discardSlotChanges cleans s2", async () => {
+  const ws = await makeTempDir("tunnel-ws-conflict-");
+  const globalDir = await makeTempDir("tunnel-global-conflict-");
+  const mockBin = path.join(globalDir, "mock-conflict.mjs");
+
+  const mockScript = `#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+fs.writeFileSync(path.join(process.cwd(), "hello.txt"), "line1\\nline2-from-s2\\n");
+console.log(JSON.stringify({ type: "text", sessionID: "ses_s2_cf", part: { text: "edited" } }));
+process.exit(0);
+`;
+
+  try {
+    await initTempGitRepo(ws);
+    await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+    const config = makeConfig(globalDir, mockBin);
+    const store = new TunnelStore(config);
+    const runner = new OpencodeRunner(config, store);
+
+    const t = await store.createTask({
+      workspace: ws,
+      title: "Conflict test s2",
+      content: "### Goal\n- Edit hello.txt in worktree",
+      slot: "s2",
+      isolation: "worktree",
+    });
+    const d = await runner.dispatchInBackground({ taskId: t.taskId, workspace: ws });
+    await store.waitForState(t.taskId, ws, (s) => s.status !== "running_support", 10_000);
+
+    // Edit the SAME line on main workspace to force a git apply conflict
+    await fsp.writeFile(path.join(ws, "hello.txt"), "line1\nline2-from-main\n");
+
+    const applyRes = await applySlotToWorkspace(ws, "s2");
+    assert.equal(applyRes.applied, false);
+    assert.ok(applyRes.conflict);
+    // Main workspace must remain untouched
+    assert.equal(
+      await fsp.readFile(path.join(ws, "hello.txt"), "utf8"),
+      "line1\nline2-from-main\n"
+    );
+
+    // Discard s2 cleanly
+    const disc = await discardSlotChanges(ws, "s2");
+    assert.equal(disc.discarded, true);
+    const st = await getWorktreeStatus(d.task.executionCwd!);
+    assert.equal(st.dirty, false);
   } finally {
     await fsp.rm(ws, { recursive: true, force: true });
     await fsp.rm(globalDir, { recursive: true, force: true });

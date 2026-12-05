@@ -1,5 +1,11 @@
 export type TunnelRole = "neon" | "deepseek";
 
+export type TunnelSlot = "s1" | "s2";
+export type SlotInput = "auto" | TunnelSlot;
+
+export type IsolationMode = "auto" | "shared" | "worktree";
+export type ResolvedIsolation = "shared" | "worktree";
+
 export type TaskStatus =
   | "draft"
   | "running_support"
@@ -27,6 +33,8 @@ export interface ActiveRunInfo {
   model: string;
   round: number;
   mdSizeBeforeRun: number;
+  slot?: TunnelSlot;
+  executionCwd?: string;
 }
 
 export interface TaskState {
@@ -39,6 +47,15 @@ export interface TaskState {
   status: TaskStatus;
   round: number;
   maxRounds: number;
+  requestedSlot?: SlotInput;
+  slot?: TunnelSlot;
+  isolation?: IsolationMode;
+  resolvedIsolation?: ResolvedIsolation;
+  executionCwd?: string;
+  worktreeBranch?: string;
+  worktreeBaseCommit?: string;
+  readOnly?: boolean;
+  ownedPaths?: string[];
   sessionId?: string;
   lastModelUsed?: string;
   fallbackReason?: string;
@@ -59,6 +76,7 @@ export interface TaskState {
 export interface WorkspaceSessionRecord {
   sessionId: string;
   model: string;
+  slot?: TunnelSlot;
   updatedAt: string;
   lastTaskId?: string;
   lastCompactedAt?: string;
@@ -66,6 +84,7 @@ export interface WorkspaceSessionRecord {
 
 export interface WorkspaceSessionsFile {
   byModel: Record<string, WorkspaceSessionRecord>;
+  bySlotModel?: Record<string, WorkspaceSessionRecord>;
 }
 
 export interface TaskIndexEntry {
@@ -100,6 +119,7 @@ export interface TunnelConfig {
   defaultMaxRounds: number;
   turnTimeoutSec: number;
   idleTimeoutSec: number;
+  maxSlots: number;
   opencodeBin: string;
   globalStateDir: string;
   contextLimit: number;
