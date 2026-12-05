@@ -81,7 +81,8 @@ Xem hướng dẫn tự cài đầy đủ cho DeepSeek tại **[INSTALL_OPENCODE
 | `TUNNEL_ALLOW_PAID_FALLBACK` | `true` | `false` nếu chỉ muốn dùng model đầu tiên |
 | `TUNNEL_FREE_COOLDOWN_MINUTES` | `30` | Thời gian tạm bỏ qua model free sau khi dính lỗi quota |
 | `TUNNEL_MAX_ROUNDS` | `5` | Số vòng trao đổi tối đa cho 1 task |
-| `TUNNEL_TURN_TIMEOUT_SEC` | `300` | Timeout tối đa (giây) cho 1 lượt `opencode run` |
+| `TUNNEL_TURN_TIMEOUT_SEC` | `600` | Trần timeout tổng tối đa (giây) cho 1 lượt `opencode run` |
+| `TUNNEL_IDLE_TIMEOUT_SEC` | `180` | Idle/stall timeout (giây): tự reset mỗi khi có output mới; chỉ kill sớm nếu đứng im không có byte nào |
 | `TUNNEL_CONTEXT_LIMIT` | `200000` | Giới hạn context window (tokens) của model support |
 | `TUNNEL_COMPACT_THRESHOLD` | `0.75` | Ngưỡng tỉ lệ context (0.1–0.99) tự kích hoạt `session.compact` ngầm sau mỗi lượt |
 | `OPENCODE_BIN` | tự dò `~/.opencode/bin/opencode` | Đường dẫn binary `opencode` |

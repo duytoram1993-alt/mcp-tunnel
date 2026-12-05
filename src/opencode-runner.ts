@@ -50,6 +50,7 @@ export function isPidAlive(pid?: number): boolean {
 export interface ParsedOpencodeRun {
   exitCode: number | null;
   timedOut: boolean;
+  timeoutReason?: "idle" | "total";
   sessionId?: string;
   assistantText: string;
   errorMessages: string[];
@@ -167,6 +168,7 @@ export function buildDeepseekPrompt(
       `Markdown handoff file: ${task.mdPath}`,
       noteLine,
       `Reminder: \`tunnel_read_task\` -> implement and verify -> \`tunnel_append_md\` with the 4 sections (### Summary, ### Changed Files, ### Verification, ### Review Notes) in concise English -> \`tunnel_send_ok\` with a one-line summary.`,
+      `Batch edits per file (prefer 1-3 larger edits or full-file write over many tiny single-line edits) to stay fast.`,
       `Do not modify earlier rounds in the .md file; append your own section only.`,
     ]
       .filter(Boolean)
@@ -179,7 +181,7 @@ export function buildDeepseekPrompt(
     noteLine,
     `MANDATORY procedure (in order):`,
     `1. Call MCP tool \`tunnel_read_task\` with task_id="${task.taskId}", workspace="${task.workspace}" (or read ${task.mdPath} directly) to see Neon's Round ${task.round} request.`,
-    `2. Implement the request in the workspace and run verification (build/test/lint where available).`,
+    `2. Implement the request in the workspace and run verification (build/test/lint where available). Batch edits per file (prefer 1-3 larger edits or full-file write over many tiny single-line edits) to stay fast.`,
     `3. Call MCP tool \`tunnel_append_md\` with task_id="${task.taskId}", workspace="${task.workspace}" to append a concise, evidence-first report using exactly these 4 sections:`,
     `   - ### Summary`,
     `   - ### Changed Files`,
@@ -477,7 +479,10 @@ export class OpencodeRunner {
           continue;
         }
       } else if (result.timedOut) {
-        lastFailure = `OpenCode timed out after ${this.config.turnTimeoutSec}s on model "${model}".`;
+        lastFailure =
+          result.timeoutReason === "idle"
+            ? `OpenCode stalled (no output for ${this.config.idleTimeoutSec}s) on model "${model}".`
+            : `OpenCode exceeded max turn timeout (${this.config.turnTimeoutSec}s) on model "${model}".`;
         await this.appendLog(task.logPath, `\n[TIMEOUT] ${lastFailure}\n`);
         break;
       } else if (result.exitCode === 0) {
@@ -601,6 +606,44 @@ export class OpencodeRunner {
       const textChunks: string[] = [];
       const errorMessages: string[] = [];
       let timedOut = false;
+      let timeoutReason: "idle" | "total" | undefined;
+      let idleTimer: NodeJS.Timeout | undefined;
+      let totalTimer: NodeJS.Timeout | undefined;
+      let forceKillTimer: NodeJS.Timeout | undefined;
+
+      const clearAllTimers = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        if (totalTimer) clearTimeout(totalTimer);
+        if (forceKillTimer) clearTimeout(forceKillTimer);
+        idleTimer = undefined;
+        totalTimer = undefined;
+        forceKillTimer = undefined;
+      };
+
+      const triggerTimeout = (reason: "idle" | "total") => {
+        if (timedOut) return;
+        timedOut = true;
+        timeoutReason = reason;
+        if (idleTimer) clearTimeout(idleTimer);
+        if (totalTimer) clearTimeout(totalTimer);
+        idleTimer = undefined;
+        totalTimer = undefined;
+        child.kill("SIGTERM");
+        forceKillTimer = setTimeout(() => {
+          if (isPidAlive(child.pid)) {
+            child.kill("SIGKILL");
+          }
+        }, 5000);
+      };
+
+      const resetIdleTimer = () => {
+        if (timedOut) return;
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(
+          () => triggerTimeout("idle"),
+          this.config.idleTimeoutSec * 1000
+        );
+      };
 
       const processLine = (line: string) => {
         const parsed = extractJsonEventInfo(line);
@@ -619,6 +662,7 @@ export class OpencodeRunner {
       };
 
       child.stdout.on("data", (chunk: Buffer) => {
+        resetIdleTimer();
         const str = chunk.toString("utf8");
         logStream.write(str);
         stdoutBuffer += str;
@@ -630,28 +674,26 @@ export class OpencodeRunner {
       });
 
       child.stderr.on("data", (chunk: Buffer) => {
+        resetIdleTimer();
         const str = chunk.toString("utf8");
         logStream.write(`[stderr] ${str}`);
         stderrText += str;
       });
 
-      const timer = setTimeout(() => {
-        timedOut = true;
-        child.kill("SIGTERM");
-        setTimeout(() => {
-          if (isPidAlive(child.pid)) {
-            child.kill("SIGKILL");
-          }
-        }, 5000);
-      }, this.config.turnTimeoutSec * 1000);
+      resetIdleTimer();
+      totalTimer = setTimeout(
+        () => triggerTimeout("total"),
+        this.config.turnTimeoutSec * 1000
+      );
 
       child.on("error", (err) => {
-        clearTimeout(timer);
+        clearAllTimers();
         logStream.write(`[spawn-error] ${err.message}\n`);
         logStream.end();
         resolve({
           exitCode: -1,
           timedOut,
+          timeoutReason,
           sessionId: capturedSessionId,
           assistantText: textChunks.join(""),
           errorMessages: [...errorMessages, err.message],
@@ -661,7 +703,7 @@ export class OpencodeRunner {
       });
 
       child.on("close", (code) => {
-        clearTimeout(timer);
+        clearAllTimers();
         if (stdoutBuffer.trim()) {
           processLine(stdoutBuffer);
         }
@@ -669,6 +711,7 @@ export class OpencodeRunner {
         resolve({
           exitCode: code,
           timedOut,
+          timeoutReason,
           sessionId: capturedSessionId,
           assistantText: textChunks.join(""),
           errorMessages,

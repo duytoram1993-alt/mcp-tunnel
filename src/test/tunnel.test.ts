@@ -27,6 +27,7 @@ function makeConfig(globalStateDir: string, opencodeBin: string): TunnelConfig {
     freeCooldownMinutes: 30,
     defaultMaxRounds: 5,
     turnTimeoutSec: 30,
+    idleTimeoutSec: 30,
     opencodeBin,
     globalStateDir,
     contextLimit: 200_000,
@@ -774,6 +775,101 @@ test("clearWorkspaceSession resets one model or all sticky sessions", async () =
       )
     ) as { byModel: Record<string, unknown> };
     assert.deepEqual(raw.byModel, {});
+  } finally {
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+test("idle watchdog resets on streaming output and lets active run complete past idleTimeoutSec", async () => {
+  const ws = await makeTempDir("tunnel-ws-idle-ok-");
+  const globalDir = await makeTempDir("tunnel-global-idle-ok-");
+  const mockBin = path.join(globalDir, "mock-streaming.mjs");
+
+  const mockScript = `#!/usr/bin/env node
+let count = 0;
+const iv = setInterval(() => {
+  count++;
+  console.log(JSON.stringify({ type: "text", sessionID: "ses_stream_1", part: { text: "chunk-" + count + "\\n" } }));
+  if (count >= 4) {
+    clearInterval(iv);
+    process.exit(0);
+  }
+}, 350);
+`;
+
+  try {
+    await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+    const config: TunnelConfig = {
+      ...makeConfig(globalDir, mockBin),
+      idleTimeoutSec: 1,
+      turnTimeoutSec: 15,
+    };
+    const store = new TunnelStore(config);
+    const runner = new OpencodeRunner(config, store);
+
+    const task = await store.createTask({
+      workspace: ws,
+      title: "Streaming active run",
+      content: "### Goal\n- Verify idle timer resets on active stream",
+    });
+
+    await runner.dispatchInBackground({ taskId: task.taskId, workspace: ws });
+    const { matched, state } = await store.waitForState(
+      task.taskId,
+      ws,
+      (s) => s.status !== "running_support",
+      10_000
+    );
+
+    assert.equal(matched, true);
+    assert.equal(state.status, "waiting_review");
+    assert.equal(state.sessionId, "ses_stream_1");
+  } finally {
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+test("idle watchdog kills truly stalled run after idleTimeoutSec and reports stalled error", async () => {
+  const ws = await makeTempDir("tunnel-ws-idle-stall-");
+  const globalDir = await makeTempDir("tunnel-global-idle-stall-");
+  const mockBin = path.join(globalDir, "mock-stalled.mjs");
+
+  const mockScript = `#!/usr/bin/env node
+setTimeout(() => {}, 60_000);
+`;
+
+  try {
+    await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+    const config: TunnelConfig = {
+      ...makeConfig(globalDir, mockBin),
+      idleTimeoutSec: 1,
+      turnTimeoutSec: 30,
+    };
+    const store = new TunnelStore(config);
+    const runner = new OpencodeRunner(config, store);
+
+    const task = await store.createTask({
+      workspace: ws,
+      title: "Stalled run",
+      content: "### Goal\n- Verify idle watchdog kills silent hang",
+    });
+
+    const t0 = Date.now();
+    await runner.dispatchInBackground({ taskId: task.taskId, workspace: ws });
+    const { matched, state } = await store.waitForState(
+      task.taskId,
+      ws,
+      (s) => s.status !== "running_support",
+      10_000
+    );
+    const elapsedMs = Date.now() - t0;
+
+    assert.equal(matched, true);
+    assert.equal(state.status, "error");
+    assert.match(state.lastError ?? "", /stalled.*1s/i);
+    assert.ok(elapsedMs < 6_000, `Expected stall kill <6s, got ${elapsedMs}ms`);
   } finally {
     await fsp.rm(ws, { recursive: true, force: true });
     await fsp.rm(globalDir, { recursive: true, force: true });

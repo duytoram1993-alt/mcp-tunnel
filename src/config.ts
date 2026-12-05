@@ -46,6 +46,7 @@ interface FileOverrides {
   freeCooldownMinutes?: number;
   defaultMaxRounds?: number;
   turnTimeoutSec?: number;
+  idleTimeoutSec?: number;
   opencodeBin?: string;
   contextLimit?: number;
   compactThreshold?: number;
@@ -108,7 +109,11 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
   );
 
   const turnTimeoutSec = Number(
-    process.env.TUNNEL_TURN_TIMEOUT_SEC ?? fileCfg.turnTimeoutSec ?? 300
+    process.env.TUNNEL_TURN_TIMEOUT_SEC ?? fileCfg.turnTimeoutSec ?? 600
+  );
+
+  const idleTimeoutSec = Number(
+    process.env.TUNNEL_IDLE_TIMEOUT_SEC ?? fileCfg.idleTimeoutSec ?? 180
   );
 
   const opencodeBin = fileCfg.opencodeBin || resolveOpencodeBin();
@@ -133,7 +138,10 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
       : 5,
     turnTimeoutSec: Number.isFinite(turnTimeoutSec) && turnTimeoutSec >= 30
       ? turnTimeoutSec
-      : 300,
+      : 600,
+    idleTimeoutSec: Number.isFinite(idleTimeoutSec) && idleTimeoutSec >= 10
+      ? idleTimeoutSec
+      : 180,
     opencodeBin,
     globalStateDir,
     contextLimit:

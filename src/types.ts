@@ -99,6 +99,7 @@ export interface TunnelConfig {
   freeCooldownMinutes: number;
   defaultMaxRounds: number;
   turnTimeoutSec: number;
+  idleTimeoutSec: number;
   opencodeBin: string;
   globalStateDir: string;
   contextLimit: number;

@@ -540,6 +540,8 @@ export function registerTunnelTools(
               free_cooldown_minutes: config.freeCooldownMinutes,
               context_limit: config.contextLimit,
               compact_threshold: config.compactThreshold,
+              turn_timeout_sec: config.turnTimeoutSec,
+              idle_timeout_sec: config.idleTimeoutSec,
               cooldowns: quota.cooldowns,
             });
           }
