@@ -1,100 +1,234 @@
 # mcp-tunnel
 
-MCP server dạng tunnel kết nối **Antigravity (`agy` — Gemini Neon, vai trò Lead)** với **OpenCode (DeepSeek, vai trò Support)** qua giao thức **Structured Append-Only Markdown** đặt ngay trong workspace dự án, kèm cơ chế **tự chạy ngầm `opencode run`** và **tự động fallback khi model free hết hạn mức**.
+**Antigravity Plugin & MCP Server (`v1.3.0`)** kết nối **Antigravity (`agy` — Gemini Neon, vai trò Lead Architect/Reviewer)** với **OpenCode (DeepSeek / các model trên OpenCode, vai trò Support Worker)** qua giao thức **Structured Append-Only Markdown** ngay trong workspace dự án — đi kèm **Dashboard điều khiển trực tiếp 2 tab (`Tunnel` + `Context Mode`)** tối ưu cho cả Desktop Sidecar và Mobile Split-Screen.
+
+---
 
 ## Kiến trúc & Luồng hoạt động
 
 ```text
-agy (Neon - Lead) ──► tunnel_create_task / tunnel_append_md ──► <workspace>/.tunnel/<task_id>.md
-       │                                                                   ▲
-       ▼                                                                   │
-tunnel_send_ok ──► mcp-tunnel (spawn ngầm `opencode run --auto`) ──► DeepSeek (OpenCode)
-       │                                                                   │
-       ▼                                                                   ▼
-tunnel_wait_reply ◄── trả CHỈ phần Markdown mới viết nối ◄──────── tunnel_send_ok
+User Request
+   │
+   ▼
+agy (Neon - Lead) ──► [tunnel-planner: 4-Gate Triage & Atomic Slicing]
+   │
+   ├─ Không qua 4 cổng / PAUSED ──► Neon tự xử lý trực tiếp
+   │
+   └─ Qua 4 cổng (Bulk · Decided · Verifiable · Contained)
+         │
+         ▼
+   tunnel_create_task / tunnel_append_md ──► <workspace>/.tunnel/<task_id>.md
+         │                                               ▲
+         ▼                                               │
+   tunnel_send_ok ──► mcp-tunnel (spawn ngầm `opencode run`) ──► OpenCode Model
+         │                                               │
+         ▼                                               ▼
+   --wait (0-token background) / tunnel_wait_reply ◄── Delta Markdown + Telemetry
+         │
+         ▼
+   Neon Review 2 tầng (Spec + Diff/Test thật) ──► apply_slot / close
 ```
 
-### Tự động Fallback Model & Tự động Compact Session (>= 75% context)
-- Chuỗi model mặc định (`TUNNEL_MODEL_CHAIN`):
-  1. `opencode/deepseek-v4.1-flash-free` (ưu tiên chạy miễn phí trước)
-  2. `deepseek/deepseek-flash` (tự động chuyển sang khi bản free trả lỗi `429` / `rate limit` / `quota exceeded`)
-- Khi bản free chạm limit, `mcp-tunnel` đặt cooldown mặc định **30 phút** trong `~/.mcp-tunnel/quota-state.json` để các lượt kế tiếp đi thẳng sang `deepseek/deepseek-flash` mà không tốn thời gian thử lại; hết cooldown tự ưu tiên lại bản free.
+---
+
+## Tính năng nổi bật
+
+### 1. Pre-Flight Triage & 4-Gate Delegation (`v1.3.0`)
+Đóng gói sẵn bộ **2 Skills + 1 Rule** trong `plugin/`:
+- **`tunnel-planner`**: Phân tách yêu cầu nhiều file/nhiều bước thành các **Atomic Slices** và chấm điểm theo **4 cổng** trước khi giao việc:
+  - **Bulk** (`≥ ~40` dòng code mới/test/refactor)
+  - **Decided** (đã chốt rõ spec, interface, đường dẫn file)
+  - **Verifiable** (có lệnh build/test/typecheck kiểm chứng được)
+  - **Contained** (phạm vi gọn 1–3 file độc lập)
+- **`deepseek-tunnel`**: Quy trình giao tiếp ngắn gọn bằng tiếng Anh (`English-only handoff`), kiểm chứng **2 tầng (Spec Compliance + Real Diff/Test)** trước khi chốt.
+- **`AGENTS.md` Rule**: Tự động áp dụng chính sách tối ưu token và fallback về Neon xử lý trực tiếp ngay khi `mcp-tunnel` đang ở trạng thái **PAUSED**.
+
+### 2. Dashboard điều khiển kép (`Tunnel` + `Context Mode`)
+Chạy được ở cả 2 chế độ từ cùng 1 server ([plugin/sidecars/dashboard/server.mjs](./plugin/sidecars/dashboard/server.mjs)):
+- **Antigravity Sidecar**: Hiển thị trực tiếp trong Auxiliary Pane của Antigravity Desktop.
+- **Standalone Web Server (`127.0.0.1:8766`)**: Chạy nền qua `systemd --user` để dùng từ điện thoại (`agy remote-control` + reverse proxy như YunoHost / Nginx / Caddy).
+- **Zero-CDN & Mobile Split-Screen Ready**: 100% inline CSS/JS (tương thích CSP nghiêm ngặt), giao diện siêu gọn (~180px chiều cao) vừa khít nửa trên màn hình chia đôi điện thoại mà không cần cuộn.
+
+| Tab | Tính năng điều khiển trực tiếp |
+| :--- | :--- |
+| **`Tunnel`** | • Nút gạt nóng **`ACTIVE / PAUSED`** (áp dụng tức thì vào `~/.mcp-tunnel/config.json`, không cần restart `agy`)<br>• Chọn **`Primary`** & **`Fallback Model`** động từ `opencode models` (lọc/sắp xếp sẵn model `[FREE]`)<br>• Bật/tắt **`Paid Fallback`** và chuyển nhanh **`1 / 2 slots`**<br>• Drawer **`Sess`**: Xem & reset Sticky Sessions, xem/xóa cooldown `429`<br>• Drawer **`Tasks`**: Xem nhanh các task gần đây (slot, model, tokens, trạng thái) |
+| **`Ctx`** *(Context Mode)* | • Nút gạt nóng **`ACTIVE / PAUSED`** (ghi trực tiếp `~/.context-mode/agy-settings.json`)<br>• Badge thống kê thời gian thực **`-XX% · N src`** (tỷ lệ context tiết kiệm & số source đã index trong SQLite `~/.context-mode/projects/*/context.db`)<br>• Chỉnh nhanh **`Cutoff`** (`Off / 8KB / 16KB / 32KB / 64KB`), **`AutoIdx`** (`Off / 2MB / 5MB / 10MB`), checkbox **`Shell`** (`overwriteShell`)<br>• Thanh chip **`Skip`**: bật/tắt miễn index theo loại file (`Img`, `Doc`, `Media`, `Zip`, `3D`, `MD`, `Data`)<br>• Drawer **`Sources (N)`**: xem các nguồn vừa được lập chỉ mục |
+
+> **Pause Guard tại tầng MCP Tool**: Khi gạt sang `PAUSED`, các tool khởi chạy mới (`tunnel_create_task`, `tunnel_send_ok`) sẽ tự động chặn và trả về thông báo ngắn để Neon tự xử lý trực tiếp ngay lập tức.
+
+### 3. Live Config, Auto-Fallback 429 & Cooldown
+- Chuỗi model mặc định (`TUNNEL_MODEL_CHAIN` hoặc `~/.mcp-tunnel/config.json`):
+  1. `opencode/deepseek-v4.1-flash-free` (ưu tiên miễn phí trước)
+  2. `deepseek/deepseek-flash` (tự chuyển khi bản free gặp `429` / `rate limit` / `quota exceeded`)
+- Khi bản free chạm giới hạn, `mcp-tunnel` ghi cooldown mặc định **30 phút** vào `~/.mcp-tunnel/quota-state.json` để các lượt kế tiếp đi thẳng sang fallback mà không lãng phí thời gian thử lại; hết cooldown tự ưu tiên lại model free.
 - Lỗi code/test bình thường **không** kích hoạt fallback sang model tính phí.
-- **English-only handoff**: Mọi prompt, báo cáo Markdown và summary trao đổi giữa Neon và DeepSeek đều dùng **tiếng Anh ngắn gọn** để giảm token.
-- **Sticky Workspace Session (Giữ Prompt Cache Hit cao)**: `mcp-tunnel` lưu sticky session theo từng cặp `(workspace, model)` tại `<workspace>/.tunnel/.state/sessions.json`. Các task nối tiếp trong cùng dự án sẽ **tự động tái sử dụng đúng session OpenCode đang ấm cache** (kèm prompt tiếp nối ngắn gọn) thay vì mở session mới liên tục, giúp giảm mạnh cache miss và hạn chế lỗi 429. Model free và model fallback giữ 2 sticky session riêng nên không làm hỏng cache của nhau.
-- **Proactive Auto-Compact (>= 75%)**: Sau mỗi lượt chạy, `mcp-tunnel` đọc số token thực tế từ sự kiện `step_finish` của OpenCode. Nếu context đạt **>= 75%** của `TUNNEL_CONTEXT_LIMIT` (mặc định `150,000 / 200,000` tokens), `mcp-tunnel` lập tức gọi ngầm `opencode api session.compact` ngay khi xong lượt (không chặn Neon) để giữ nguyên session đó nhưng nhẹ context, không phải chờ chạm 200k mới compact.
-- **Background Wait (`--wait`) & làm việc song song**: Sau `tunnel_send_ok`, `agy` có thể chạy `node dist/index.js --wait <task_id> --workspace <ws> --timeout 600` dưới nền (0 token polling, tự đánh thức khi DeepSeek báo `ok`) để Neon lập tức lên plan/xử lý việc độc lập kế tiếp trong lúc DeepSeek đang code.
-- **2 Sticky Slots song song (`s1` + `s2`) & Auto-Worktree 0-bước**: Mặc định luôn chạy 1 slot `s1` trên workspace chính. Khi `s1` đang bận (và model free không cooldown 429), task thứ 2 tự gán `s2` với sticky session riêng `s2::<model>`:
-  - `read_only=true` → tự chạy `shared` (không cần merge).
-  - Có sửa code trong Git repo → tự tách vào **Persistent Worktree** `<workspace>/.tunnel/worktrees/s2` (nhánh `tunnel/s2`, tự symlink `node_modules`, tự sync `HEAD`), sau khi duyệt gọi `apply_slot` hoặc `discard_slot`.
-  - Workspace không có Git → bắt buộc `owned_paths` không trùng nhau mới cho chạy song song.
+
+### 4. Sticky Sessions & Proactive Auto-Compact (`>= 75%`)
+- **Sticky Workspace Session**: Lưu phiên theo từng cặp `(workspace, slot, model)` tại `<workspace>/.tunnel/.state/sessions.json` giúp tái sử dụng OpenCode session đang ấm cache (đạt prompt cache hit rất cao). Model free và model fallback giữ session tách biệt.
+- **Proactive Auto-Compact**: Đọc số token thực tế từ sự kiện `step_finish` của OpenCode. Khi context đạt **`>= 75%`** của `TUNNEL_CONTEXT_LIMIT` (mặc định `150,000 / 200,000` tokens), `mcp-tunnel` gọi ngầm `opencode api session.compact` ngay sau khi hoàn tất lượt mà không chặn Neon.
+
+### 5. Smart 2-Tier Watchdog & Background Wait (`--wait`)
+- **2-Tier Watchdog**: Thay vì timeout cứng dễ cắt ngang lúc model đang sửa file, `mcp-tunnel` áp dụng **`TUNNEL_IDLE_TIMEOUT_SEC=180`** (tự reset mỗi khi có output mới, chỉ kill sớm nếu đứng im hoàn toàn) kết hợp trần tổng **`TUNNEL_TURN_TIMEOUT_SEC=600`**.
+- **0-Token Background Wait**: Sau `tunnel_send_ok`, Neon có thể chạy ngầm:
+  ```bash
+  node /path/to/mcp-tunnel/dist/index.js --wait <task_id> --workspace <ws> --timeout 600
+  ```
+  để tự thức dậy khi worker báo `ok`, không tốn token polling và cho phép Neon xử lý song song việc độc lập khác.
+
+### 6. 2 Sticky Slots song song (`s1` + `s2`) & Auto-Worktree 0-bước
+- Mặc định luôn chạy 1 slot `s1` trên workspace chính.
+- Khi `s1` đang bận và model free không cooldown `429`, task thứ 2 tự gán vào **`s2`** (sticky session riêng `s2::<model>`):
+  - `read_only=true` → chạy trực tiếp chế độ `shared` (không cần merge).
+  - Có sửa code trong Git repo → tự cách ly vào **Persistent Worktree** `<workspace>/.tunnel/worktrees/s2` (nhánh `tunnel/s2`, tự symlink `node_modules`, tự sync `HEAD`). Sau khi review xong gọi `apply_slot` để gộp hoặc `discard_slot` để hủy.
+  - Workspace không có Git → yêu cầu khai báo `owned_paths` không chồng chéo.
+- Tự động hạ về **1 slot** khi model free đang trong cooldown `429`.
+
+---
+
+## Cấu trúc Repository
+
+```text
+mcp-tunnel/
+├── src/                                  # Mã nguồn TypeScript của MCP server
+│   ├── index.ts                          # Entrypoint MCP stdio + CLI `--wait`
+│   ├── tools.ts                          # Định nghĩa 6 MCP tools + Pause Guard
+│   ├── opencode-runner.ts                # Spawn `opencode run`, 2-tier watchdog, 429 fallback, 75% compact
+│   ├── config.ts                         # Load env + live reload ~/.mcp-tunnel/config.json
+│   ├── store.ts                          # Task state, sticky sessions, delta cursor
+│   ├── worktree.ts                       # Persistent git worktree cho slot s2
+│   ├── markdown.ts                       # Structured Append-Only Markdown parser/writer
+│   ├── lock.ts                           # File lock chống race condition
+│   ├── types.ts                          # Shared TypeScript types
+│   └── test/tunnel.test.ts               # Bộ unit/integration tests (21 test cases)
+├── plugin/                               # Antigravity Plugin trọn gói (v1.3.0)
+│   ├── plugin.json                       # Manifest plugin
+│   ├── mcp_config.json                   # Cấu hình MCP server `hub`
+│   ├── assets/icon.svg                   # Icon plugin & favicon dashboard
+│   ├── rules/AGENTS.md                   # Delegation Policy (Pre-Flight Triage & 4-Gate)
+│   ├── skills/
+│   │   ├── tunnel-planner/SKILL.md       # Skill chia Atomic Slices & chọn routing tier
+│   │   └── deepseek-tunnel/SKILL.md      # Skill giao việc & review 2 tầng qua mcp-tunnel
+│   └── sidecars/dashboard/               # Dashboard kép (MCP Tunnel + Context Mode)
+│       ├── sidecar.json
+│       ├── server.mjs                    # Node >=22 (dùng built-in `node:sqlite`)
+│       └── index.html                    # Giao diện zero-CDN tối ưu mobile split-screen
+├── templates/
+│   ├── systemd/mcp-tunnel-dashboard.service  # Unit systemd --user cho dashboard standalone
+│   ├── agy-skill/SKILL.md                # Template cài lẻ không qua plugin
+│   └── agy-rule/GEMINI.md                # Template rule lẻ
+├── INSTALL_OPENCODE.md                   # Hướng dẫn cài đặt phía OpenCode (role `deepseek`)
+└── package.json
+```
+
+---
 
 ## Bộ 6 MCP Tools
 
 | Tool | Bên gọi | Chức năng |
 | :--- | :--- | :--- |
-| `tunnel_create_task` | Neon | Tạo `<workspace>/.tunnel/<task_id>.md` với YAML frontmatter + Round 1 |
-| `tunnel_append_md` | Cả 2 bên | Ghi nối an toàn (file lock) với mốc `<!-- TUNNEL:TURN ... -->` |
-| `tunnel_send_ok` | Cả 2 bên | Neon: kích hoạt `opencode run` ngầm; DeepSeek: báo hoàn thành cho Neon |
+| `tunnel_create_task` | Neon | Tạo `<workspace>/.tunnel/<task_id>.md` với YAML frontmatter + Round 1 (chịu kiểm soát Pause Guard) |
+| `tunnel_append_md` | Cả 2 bên | Ghi nối an toàn (có file lock) với mốc `<!-- TUNNEL:TURN ... -->` |
+| `tunnel_send_ok` | Cả 2 bên | Neon: kích hoạt `opencode run` ngầm; Worker: báo hoàn thành lượt cho Neon |
 | `tunnel_wait_reply` | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** + session/context telemetry |
 | `tunnel_read_task` | Cả 2 bên | Đọc phần mới kể từ lần đọc trước (`only_new=true`) hoặc toàn bộ file |
 | `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `compact`, `session_status`, `reset_session`, `apply_slot`, `discard_slot`, `quota_status`, `clear_cooldown` |
 
+---
+
+## Dashboard HTTP API (Standalone & Sidecar)
+
+| Endpoint | Method | Chức năng |
+| :--- | :--- | :--- |
+| `/` | `GET` | Giao diện HTML 2 tab (`Tunnel` \| `Ctx`) |
+| `/health` | `GET` | Healthcheck JSON (`{ ok: true, service, port }`) |
+| `/api/state` | `GET` | Trạng thái config, cooldown 429, effective slots, sticky sessions, recent tasks |
+| `/api/toggle` | `POST` | Đảo trạng thái `enabled` (`ACTIVE` ↔ `PAUSED`) của `mcp-tunnel` |
+| `/api/models` | `GET` | Lấy danh sách model khả dụng từ `opencode models` (hỗ trợ `?refresh=1`) |
+| `/api/config` | `POST` | Cập nhật `modelChain`, `allowPaidFallback`, `maxSlots`, ... vào `~/.mcp-tunnel/config.json` |
+| `/api/clear-cooldown` | `POST` | Xóa cooldown 429 (theo model hoặc tất cả) |
+| `/api/reset-session` | `POST` | Xóa sticky session của một `(workspace, slot, model)` |
+| `/api/ctx/state` | `GET` | Đọc cấu hình `~/.context-mode/agy-settings.json` và telemetry SQLite của Context Mode |
+| `/api/ctx/toggle` | `POST` | Đảo trạng thái `paused` của Context Mode |
+| `/api/ctx/config` | `POST` | Cập nhật `cutoffBytes`, `maxAutoIndexBytes`, `overwriteShell`, `toggleCategory` |
+
+---
+
 ## Cài đặt nhanh
 
-### 1. Build project
+> **Yêu cầu**: Node.js `>= 20` cho MCP server (khuyến nghị Node.js `>= 22.5` / `v24` để Dashboard dùng built-in `node:sqlite` đọc telemetry Context Mode không cần native addon) và `opencode` đã cấu hình sẵn.
+
+### 1. Build & chạy test
 ```bash
 npm install
 npm run build
 npm test
 ```
 
-### 2. Cài trên Antigravity (`agy` — dạng Plugin kèm Sidecar Dashboard, khuyến nghị)
-Copy thư mục `plugin/` vào `~/.gemini/config/plugins/mcp-tunnel/` (đã đóng gói sẵn MCP server + 2 Skills `tunnel-planner` & `deepseek-tunnel` + Rule `AGENTS.md` + Sidecar Dashboard UI):
-- Bật/tắt nóng **Active / Paused** ngay trên thanh Auxiliary Pane (**MCP Tunnel**) mà không cần restart `agy`.
-- Chọn trực tiếp **Primary Model** & **Fallback Model** từ danh sách `opencode models` (áp dụng ngay lập tức vào `~/.mcp-tunnel/config.json`).
-- Tắt hẳn toàn bộ plugin qua **Settings → Plugins** hoặc `agy plugin disable mcp-tunnel`.
-- Kiểm tra tính hợp lệ plugin: `agy plugin validate ~/.gemini/config/plugins/mcp-tunnel --strict`.
+### 2. Cài trên Antigravity (`agy` — dạng Plugin, khuyến nghị)
+1. Chỉnh đường dẫn tuyệt đối tới `dist/index.js` trong `plugin/mcp_config.json` nếu cần.
+2. Copy thư mục `plugin/` vào thư mục plugin của Antigravity và kiểm tra tính hợp lệ:
+   ```bash
+   cp -r plugin ~/.gemini/config/plugins/mcp-tunnel
+   agy plugin validate ~/.gemini/config/plugins/mcp-tunnel --strict
+   ```
+3. Plugin tự kích hoạt đồng thời: MCP server `hub`, 2 Skills (`tunnel-planner`, `deepseek-tunnel`), Rule `AGENTS.md`, và Sidecar Dashboard.
+4. Có thể bật/tắt nhanh plugin qua `agy plugin disable mcp-tunnel` / `agy plugin enable mcp-tunnel`.
 
-*(Hoặc cài thủ công riêng MCP vào `~/.gemini/config/mcp_config.json` nếu không dùng plugin):*
+*(Nếu muốn cài thủ công rời từng thành phần không dùng plugin, có thể tham khảo `plugin/mcp_config.json`, `templates/agy-skill/SKILL.md` và `templates/agy-rule/GEMINI.md`.)*
+
+### 3. Chạy Dashboard Standalone (dùng trên điện thoại qua Reverse Proxy)
+Khi dùng `agy remote-control` trên điện thoại, Antigravity Sidecar không mở web UI trực tiếp — bạn chạy luôn `server.mjs` dưới dạng service nền bằng `systemd --user`:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp templates/systemd/mcp-tunnel-dashboard.service ~/.config/systemd/user/
+# Kiểm tra đường dẫn ExecStart (node & server.mjs) cho đúng user của bạn
+systemctl --user daemon-reload
+systemctl --user enable --now mcp-tunnel-dashboard.service
+systemctl --user status mcp-tunnel-dashboard.service
+```
+
+Mặc định service lắng nghe cục bộ tại **`http://127.0.0.1:8766`** (an toàn, không mở thẳng ra ngoài). Sau đó trỏ reverse proxy có sẵn tầng xác thực (ví dụ **YunoHost Redirect App / SSOwat**, Nginx, Caddy hoặc Cloudflare Tunnel) tới `http://127.0.0.1:8766` (ví dụ `https://dashboard.example.com`).
+
+> Nếu muốn service luôn sống kể cả khi đã thoát SSH, bật linger: `sudo loginctl enable-linger $USER`.
+
+### 4. Cài phía OpenCode (`role: deepseek`)
+Xem hướng dẫn đầy đủ tại **[INSTALL_OPENCODE.md](./INSTALL_OPENCODE.md)**.
+
+---
+
+## Cấu hình Live & Biến môi trường
+
+### File cấu hình nóng (`~/.mcp-tunnel/config.json`)
+`mcp-tunnel` đọc lại file này trước mỗi lượt chạy nên mọi thay đổi từ Dashboard có hiệu lực **ngay lập tức** (ưu tiên cao hơn biến môi trường):
 ```json
 {
-  "mcpServers": {
-    "mcp-tunnel": {
-      "command": "/home/<user>/.local/bin/node",
-      "args": ["/abs/path/to/mcp-tunnel/dist/index.js", "--role", "neon"],
-      "disabled": false,
-      "env": {
-        "TUNNEL_ROLE": "neon",
-        "TUNNEL_MODEL_CHAIN": "opencode/deepseek-v4.1-flash-free,deepseek/deepseek-flash",
-        "TUNNEL_ALLOW_PAID_FALLBACK": "true",
-        "TUNNEL_FREE_COOLDOWN_MINUTES": "30",
-        "PATH": "/home/<user>/.opencode/bin:/home/<user>/.local/bin:/usr/local/bin:/usr/bin:/bin"
-      }
-    }
-  }
+  "enabled": true,
+  "modelChain": [
+    "opencode/deepseek-v4.1-flash-free",
+    "deepseek/deepseek-flash"
+  ],
+  "allowPaidFallback": true,
+  "freeCooldownMinutes": 30,
+  "maxSlots": 2
 }
 ```
-Cài Skill & Rule tối ưu token cho Neon:
-- Copy `templates/agy-skill/SKILL.md` → `~/.gemini/config/skills/deepseek-tunnel/SKILL.md`
-- Copy `templates/agy-rule/GEMINI.md` → `~/.gemini/config/GEMINI.md` (hoặc gộp vào `GEMINI.md` hiện có)
 
-### 3. Cài trên OpenCode (`deepseek` — role `deepseek`)
-Xem hướng dẫn tự cài đầy đủ cho DeepSeek tại **[INSTALL_OPENCODE.md](./INSTALL_OPENCODE.md)**.
-
-## Biến môi trường cấu hình
+### Biến môi trường
 
 | Biến | Mặc định | Ý nghĩa |
 | :--- | :--- | :--- |
 | `TUNNEL_ROLE` | `neon` | Vai trò server (`neon` hoặc `deepseek`, hoặc truyền `--role`) |
 | `TUNNEL_MODEL_CHAIN` | `opencode/deepseek-v4.1-flash-free,deepseek/deepseek-flash` | Danh sách model ưu tiên cách nhau bằng dấu phẩy |
 | `TUNNEL_ALLOW_PAID_FALLBACK` | `true` | `false` nếu chỉ muốn dùng model đầu tiên |
-| `TUNNEL_FREE_COOLDOWN_MINUTES` | `30` | Thời gian tạm bỏ qua model free sau khi dính lỗi quota |
+| `TUNNEL_FREE_COOLDOWN_MINUTES` | `30` | Thời gian (phút) tạm bỏ qua model free sau khi dính lỗi quota `429` |
 | `TUNNEL_MAX_ROUNDS` | `5` | Số vòng trao đổi tối đa cho 1 task |
 | `TUNNEL_TURN_TIMEOUT_SEC` | `600` | Trần timeout tổng tối đa (giây) cho 1 lượt `opencode run` |
-| `TUNNEL_IDLE_TIMEOUT_SEC` | `180` | Idle/stall timeout (giây): tự reset mỗi khi có output mới; chỉ kill sớm nếu đứng im không có byte nào |
-| `TUNNEL_MAX_SLOTS` | `2` | Số slot song song tối đa (`1` hoặc `2`; tự hạ về `1` khi model free cooldown 429) |
+| `TUNNEL_IDLE_TIMEOUT_SEC` | `180` | Idle/stall timeout (giây): tự reset khi có output mới; chỉ kill sớm nếu đứng im hoàn toàn |
+| `TUNNEL_MAX_SLOTS` | `2` | Số slot song song tối đa (`1` hoặc `2`; tự hạ về `1` khi model free cooldown `429`) |
 | `TUNNEL_CONTEXT_LIMIT` | `200000` | Giới hạn context window (tokens) của model support |
-| `TUNNEL_COMPACT_THRESHOLD` | `0.75` | Ngưỡng tỉ lệ context (0.1–0.99) tự kích hoạt `session.compact` ngầm sau mỗi lượt |
+| `TUNNEL_COMPACT_THRESHOLD` | `0.75` | Ngưỡng tỉ lệ context (`0.1`–`0.99`) tự kích hoạt `session.compact` ngầm |
 | `OPENCODE_BIN` | tự dò `~/.opencode/bin/opencode` | Đường dẫn binary `opencode` |
-| `TUNNEL_GLOBAL_DIR` | `~/.mcp-tunnel` | Thư mục lưu `index.json` và `quota-state.json` dùng chung |
+| `TUNNEL_GLOBAL_DIR` | `~/.mcp-tunnel` | Thư mục lưu `config.json`, `index.json`, `quota-state.json` |
+| `HOST` / `PORT` | `127.0.0.1` / `8766` | Địa chỉ lắng nghe của Dashboard khi chạy chế độ standalone |
+| `CONTEXT_MODE_AGY_SETTINGS` | `~/.context-mode/agy-settings.json` | Đường dẫn file cấu hình của Context Mode cho tab `Ctx` trên Dashboard |
