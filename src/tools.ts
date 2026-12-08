@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { loadLiveConfig } from "./config.js";
 import {
   appendMarkdownTurn,
   formatTurnBlock,
@@ -84,6 +85,12 @@ export function registerTunnelTools(
     },
     async (args) => {
       try {
+        const live = loadLiveConfig(config);
+        if (defaultRole === "neon" && !live.enabled) {
+          return errText(
+            "mcp-tunnel is currently PAUSED by the user in the MCP-Tunnel Dashboard UI. Handle this task directly on Neon."
+          );
+        }
         const task = await store.createTask({
           workspace: args.workspace,
           title: args.title,
@@ -368,6 +375,7 @@ export function registerTunnelTools(
           }
         }
 
+        const live = loadLiveConfig(config);
         return okJson({
           ready: true,
           status: state.status,
@@ -386,7 +394,7 @@ export function registerTunnelTools(
           session_reused:
             state.lastAck?.sessionReused ?? state.sessionReused,
           context_tokens: state.lastContextTokens,
-          context_limit: config.contextLimit,
+          context_limit: live.contextLimit,
           context_usage_pct: state.lastContextUsagePct,
           compaction_triggered:
             state.lastAck?.compactionTriggered ?? state.compactionTriggered,
@@ -634,16 +642,18 @@ export function registerTunnelTools(
             });
           }
           case "quota_status": {
+            const live = loadLiveConfig(config);
             const quota = await store.getQuotaState();
             const slotInfo = await runner.getEffectiveMaxSlots();
             return okJson({
-              model_chain: config.modelChain,
-              allow_paid_fallback: config.allowPaidFallback,
-              free_cooldown_minutes: config.freeCooldownMinutes,
-              context_limit: config.contextLimit,
-              compact_threshold: config.compactThreshold,
-              turn_timeout_sec: config.turnTimeoutSec,
-              idle_timeout_sec: config.idleTimeoutSec,
+              enabled: live.enabled,
+              model_chain: live.modelChain,
+              allow_paid_fallback: live.allowPaidFallback,
+              free_cooldown_minutes: live.freeCooldownMinutes,
+              context_limit: live.contextLimit,
+              compact_threshold: live.compactThreshold,
+              turn_timeout_sec: live.turnTimeoutSec,
+              idle_timeout_sec: live.idleTimeoutSec,
               max_slots: slotInfo.maxSlots,
               effective_max_slots: slotInfo.effectiveMaxSlots,
               slot_throttled_reason: slotInfo.throttledReason,

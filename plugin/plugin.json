@@ -1,0 +1,13 @@
+{
+  "name": "mcp-tunnel",
+  "displayName": "MCP Tunnel (Neon ⇄ OpenCode)",
+  "version": "1.2.0",
+  "description": "Bidirectional MCP tunnel connecting Antigravity (Neon) to OpenCode models with live dashboard controls (Active/Paused toggle, OpenCode model picker, 429 fallback, sticky sessions, 75% auto-compact, and 2-slot worktree isolation).",
+  "author": "duytoram1993-alt",
+  "logo": "assets/icon.svg",
+  "repository": "https://github.com/duytoram1993-alt/mcp-tunnel",
+  "suggestedPrompts": [
+    "Check mcp-tunnel status and active OpenCode model",
+    "Delegate a bounded task to OpenCode via mcp-tunnel"
+  ]
+}

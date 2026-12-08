@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "hub": {
+      "command": "/home/khanhduy102/.local/bin/node",
+      "args": [
+        "/home/khanhduy102/ai-data/mcp-tunnel/dist/index.js",
+        "--role",
+        "neon"
+      ],
+      "env": {
+        "OPENCODE_BIN": "/home/khanhduy102/.opencode/bin/opencode",
+        "PATH": "/home/khanhduy102/.opencode/bin:/home/khanhduy102/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "TUNNEL_GLOBAL_DIR": "/home/khanhduy102/.mcp-tunnel",
+        "TUNNEL_ROLE": "neon"
+      }
+    }
+  }
+}

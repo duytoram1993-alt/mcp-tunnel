@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { TunnelConfig, TunnelRole } from "./types.js";
+import type {
+  RuntimeConfigOverrides,
+  TunnelConfig,
+  TunnelRole,
+} from "./types.js";
 
 const DEFAULT_MODEL_CHAIN = [
   "opencode/deepseek-v4.1-flash-free",
@@ -40,35 +44,131 @@ function resolveOpencodeBin(): string {
   return "opencode";
 }
 
-interface FileOverrides {
-  modelChain?: string[];
-  allowPaidFallback?: boolean;
-  freeCooldownMinutes?: number;
-  defaultMaxRounds?: number;
-  turnTimeoutSec?: number;
-  idleTimeoutSec?: number;
-  maxSlots?: number;
-  opencodeBin?: string;
-  contextLimit?: number;
-  compactThreshold?: number;
+export function getConfigFilePath(globalStateDir: string): string {
+  return path.join(globalStateDir, "config.json");
 }
 
-function readFileOverrides(globalStateDir: string): FileOverrides {
-  const cfgPath = path.join(globalStateDir, "config.json");
+export function readFileOverrides(
+  globalStateDir: string
+): RuntimeConfigOverrides {
+  const cfgPath = getConfigFilePath(globalStateDir);
   if (!fs.existsSync(cfgPath)) return {};
   try {
     const raw = fs.readFileSync(cfgPath, "utf8");
-    const parsed = JSON.parse(raw) as FileOverrides;
+    const parsed = JSON.parse(raw) as RuntimeConfigOverrides;
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
   }
 }
 
+export function saveConfigOverrides(
+  globalStateDir: string,
+  patch: Partial<RuntimeConfigOverrides>
+): RuntimeConfigOverrides {
+  const cfgPath = getConfigFilePath(globalStateDir);
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  const current = readFileOverrides(globalStateDir);
+  const next: RuntimeConfigOverrides = {
+    ...current,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+  const tmpPath = `${cfgPath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2) + "\n", "utf8");
+  fs.renameSync(tmpPath, cfgPath);
+  return next;
+}
+
+function applyOverrides(
+  base: TunnelConfig,
+  fileCfg: RuntimeConfigOverrides
+): TunnelConfig {
+  const enabled =
+    fileCfg.enabled !== undefined ? Boolean(fileCfg.enabled) : base.enabled;
+
+  const modelChain =
+    Array.isArray(fileCfg.modelChain) && fileCfg.modelChain.length > 0
+      ? fileCfg.modelChain.map((s) => String(s).trim()).filter(Boolean)
+      : base.modelChain;
+
+  const allowPaidFallback =
+    fileCfg.allowPaidFallback !== undefined
+      ? Boolean(fileCfg.allowPaidFallback)
+      : base.allowPaidFallback;
+
+  const freeCooldownMinutes =
+    fileCfg.freeCooldownMinutes !== undefined &&
+    Number.isFinite(Number(fileCfg.freeCooldownMinutes)) &&
+    Number(fileCfg.freeCooldownMinutes) > 0
+      ? Number(fileCfg.freeCooldownMinutes)
+      : base.freeCooldownMinutes;
+
+  const defaultMaxRounds =
+    fileCfg.defaultMaxRounds !== undefined &&
+    Number.isFinite(Number(fileCfg.defaultMaxRounds)) &&
+    Number(fileCfg.defaultMaxRounds) > 0
+      ? Math.floor(Number(fileCfg.defaultMaxRounds))
+      : base.defaultMaxRounds;
+
+  const turnTimeoutSec =
+    fileCfg.turnTimeoutSec !== undefined &&
+    Number.isFinite(Number(fileCfg.turnTimeoutSec)) &&
+    Number(fileCfg.turnTimeoutSec) >= 30
+      ? Number(fileCfg.turnTimeoutSec)
+      : base.turnTimeoutSec;
+
+  const idleTimeoutSec =
+    fileCfg.idleTimeoutSec !== undefined &&
+    Number.isFinite(Number(fileCfg.idleTimeoutSec)) &&
+    Number(fileCfg.idleTimeoutSec) >= 10
+      ? Number(fileCfg.idleTimeoutSec)
+      : base.idleTimeoutSec;
+
+  const maxSlots =
+    fileCfg.maxSlots !== undefined && Number.isFinite(Number(fileCfg.maxSlots))
+      ? Math.min(2, Math.max(1, Math.floor(Number(fileCfg.maxSlots))))
+      : base.maxSlots;
+
+  const contextLimit =
+    fileCfg.contextLimit !== undefined &&
+    Number.isFinite(Number(fileCfg.contextLimit)) &&
+    Number(fileCfg.contextLimit) > 0
+      ? Number(fileCfg.contextLimit)
+      : base.contextLimit;
+
+  const compactThreshold =
+    fileCfg.compactThreshold !== undefined &&
+    Number.isFinite(Number(fileCfg.compactThreshold)) &&
+    Number(fileCfg.compactThreshold) >= 0.1 &&
+    Number(fileCfg.compactThreshold) <= 0.99
+      ? Number(fileCfg.compactThreshold)
+      : base.compactThreshold;
+
+  const opencodeBin =
+    typeof fileCfg.opencodeBin === "string" && fileCfg.opencodeBin.trim()
+      ? fileCfg.opencodeBin.trim()
+      : base.opencodeBin;
+
+  return {
+    ...base,
+    enabled,
+    modelChain: modelChain.length > 0 ? modelChain : base.modelChain,
+    allowPaidFallback,
+    freeCooldownMinutes,
+    defaultMaxRounds,
+    turnTimeoutSec,
+    idleTimeoutSec,
+    maxSlots,
+    contextLimit,
+    compactThreshold,
+    opencodeBin,
+  };
+}
+
 export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig {
   const globalStateDir =
     process.env.TUNNEL_GLOBAL_DIR || path.join(os.homedir(), ".mcp-tunnel");
-  const fileCfg = readFileOverrides(globalStateDir);
 
   const rawRole = (
     parseArgValue(argv, "--role") ||
@@ -85,80 +185,69 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const modelChain =
-    envChain && envChain.length > 0
-      ? envChain
-      : Array.isArray(fileCfg.modelChain) && fileCfg.modelChain.length > 0
-        ? fileCfg.modelChain
-        : DEFAULT_MODEL_CHAIN;
+  const envEnabled =
+    process.env.TUNNEL_ENABLED !== undefined
+      ? process.env.TUNNEL_ENABLED.toLowerCase() !== "false"
+      : true;
 
-  const allowPaidFallback =
+  const envAllowPaidFallback =
     process.env.TUNNEL_ALLOW_PAID_FALLBACK !== undefined
       ? process.env.TUNNEL_ALLOW_PAID_FALLBACK.toLowerCase() !== "false"
-      : fileCfg.allowPaidFallback !== undefined
-        ? Boolean(fileCfg.allowPaidFallback)
-        : true;
+      : true;
 
-  const freeCooldownMinutes = Number(
-    process.env.TUNNEL_FREE_COOLDOWN_MINUTES ??
-      fileCfg.freeCooldownMinutes ??
-      30
+  const envFreeCooldown = Number(process.env.TUNNEL_FREE_COOLDOWN_MINUTES ?? 30);
+  const envMaxRounds = Number(process.env.TUNNEL_MAX_ROUNDS ?? 5);
+  const envTurnTimeout = Number(process.env.TUNNEL_TURN_TIMEOUT_SEC ?? 600);
+  const envIdleTimeout = Number(process.env.TUNNEL_IDLE_TIMEOUT_SEC ?? 180);
+  const envMaxSlots = Number(process.env.TUNNEL_MAX_SLOTS ?? 2);
+  const envContextLimit = Number(process.env.TUNNEL_CONTEXT_LIMIT ?? 200000);
+  const envCompactThreshold = Number(
+    process.env.TUNNEL_COMPACT_THRESHOLD ?? 0.75
   );
 
-  const defaultMaxRounds = Number(
-    process.env.TUNNEL_MAX_ROUNDS ?? fileCfg.defaultMaxRounds ?? 5
-  );
-
-  const turnTimeoutSec = Number(
-    process.env.TUNNEL_TURN_TIMEOUT_SEC ?? fileCfg.turnTimeoutSec ?? 600
-  );
-
-  const idleTimeoutSec = Number(
-    process.env.TUNNEL_IDLE_TIMEOUT_SEC ?? fileCfg.idleTimeoutSec ?? 180
-  );
-
-  const maxSlots = Number(
-    process.env.TUNNEL_MAX_SLOTS ?? fileCfg.maxSlots ?? 2
-  );
-
-  const opencodeBin = fileCfg.opencodeBin || resolveOpencodeBin();
-
-  const contextLimit = Number(
-    process.env.TUNNEL_CONTEXT_LIMIT ?? fileCfg.contextLimit ?? 200000
-  );
-
-  const compactThreshold = Number(
-    process.env.TUNNEL_COMPACT_THRESHOLD ?? fileCfg.compactThreshold ?? 0.75
-  );
-
-  return {
+  const envBase: TunnelConfig = {
     role,
-    modelChain,
-    allowPaidFallback,
-    freeCooldownMinutes: Number.isFinite(freeCooldownMinutes) && freeCooldownMinutes > 0
-      ? freeCooldownMinutes
-      : 30,
-    defaultMaxRounds: Number.isFinite(defaultMaxRounds) && defaultMaxRounds > 0
-      ? defaultMaxRounds
-      : 5,
-    turnTimeoutSec: Number.isFinite(turnTimeoutSec) && turnTimeoutSec >= 30
-      ? turnTimeoutSec
-      : 600,
-    idleTimeoutSec: Number.isFinite(idleTimeoutSec) && idleTimeoutSec >= 10
-      ? idleTimeoutSec
-      : 180,
-    maxSlots: Number.isFinite(maxSlots)
-      ? Math.min(2, Math.max(1, Math.floor(maxSlots)))
+    enabled: envEnabled,
+    modelChain:
+      envChain && envChain.length > 0 ? envChain : [...DEFAULT_MODEL_CHAIN],
+    allowPaidFallback: envAllowPaidFallback,
+    freeCooldownMinutes:
+      Number.isFinite(envFreeCooldown) && envFreeCooldown > 0
+        ? envFreeCooldown
+        : 30,
+    defaultMaxRounds:
+      Number.isFinite(envMaxRounds) && envMaxRounds > 0
+        ? Math.floor(envMaxRounds)
+        : 5,
+    turnTimeoutSec:
+      Number.isFinite(envTurnTimeout) && envTurnTimeout >= 30
+        ? envTurnTimeout
+        : 600,
+    idleTimeoutSec:
+      Number.isFinite(envIdleTimeout) && envIdleTimeout >= 10
+        ? envIdleTimeout
+        : 180,
+    maxSlots: Number.isFinite(envMaxSlots)
+      ? Math.min(2, Math.max(1, Math.floor(envMaxSlots)))
       : 2,
-    opencodeBin,
+    opencodeBin: resolveOpencodeBin(),
     globalStateDir,
     contextLimit:
-      Number.isFinite(contextLimit) && contextLimit > 0 ? contextLimit : 200000,
+      Number.isFinite(envContextLimit) && envContextLimit > 0
+        ? envContextLimit
+        : 200000,
     compactThreshold:
-      Number.isFinite(compactThreshold) &&
-      compactThreshold >= 0.1 &&
-      compactThreshold <= 0.99
-        ? compactThreshold
+      Number.isFinite(envCompactThreshold) &&
+      envCompactThreshold >= 0.1 &&
+      envCompactThreshold <= 0.99
+        ? envCompactThreshold
         : 0.75,
   };
+
+  // Live ~/.mcp-tunnel/config.json overrides env defaults so UI changes take effect immediately
+  return applyOverrides(envBase, readFileOverrides(globalStateDir));
+}
+
+export function loadLiveConfig(base: TunnelConfig): TunnelConfig {
+  return applyOverrides(base, readFileOverrides(base.globalStateDir));
 }

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { loadLiveConfig } from "./config.js";
 import { withFileLock, writeFileAtomic } from "./lock.js";
 import { buildInitialMarkdown, getFileSize } from "./markdown.js";
 import type {
@@ -126,11 +127,12 @@ export class TunnelStore {
       throw new Error(`Task "${taskId}" already exists at ${paths.statePath}`);
     }
 
+    const live = loadLiveConfig(this.config);
     const now = new Date().toISOString();
     const initialMd = buildInitialMarkdown({
       taskId,
       title: params.title,
-      model: this.config.modelChain[0],
+      model: live.modelChain[0],
       body: params.content,
       ts: now,
     });
@@ -151,7 +153,7 @@ export class TunnelStore {
       logPath: paths.logPath,
       status: "draft",
       round: 1,
-      maxRounds: params.maxRounds ?? this.config.defaultMaxRounds,
+      maxRounds: params.maxRounds ?? live.defaultMaxRounds,
       requestedSlot: params.slot ?? "auto",
       isolation: params.isolation ?? "auto",
       readOnly: params.readOnly ?? false,

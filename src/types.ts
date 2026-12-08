@@ -113,6 +113,7 @@ export interface QuotaState {
 
 export interface TunnelConfig {
   role: TunnelRole;
+  enabled: boolean;
   modelChain: string[];
   allowPaidFallback: boolean;
   freeCooldownMinutes: number;
@@ -124,4 +125,19 @@ export interface TunnelConfig {
   globalStateDir: string;
   contextLimit: number;
   compactThreshold: number;
+}
+
+export interface RuntimeConfigOverrides {
+  enabled?: boolean;
+  modelChain?: string[];
+  allowPaidFallback?: boolean;
+  freeCooldownMinutes?: number;
+  defaultMaxRounds?: number;
+  turnTimeoutSec?: number;
+  idleTimeoutSec?: number;
+  maxSlots?: number;
+  opencodeBin?: string;
+  contextLimit?: number;
+  compactThreshold?: number;
+  updatedAt?: string;
 }

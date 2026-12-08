@@ -1,0 +1,21 @@
+{
+  "command": "/home/khanhduy102/.local/bin/node",
+  "args": ["server.mjs"],
+  "restart_policy": "always",
+  "display_name": "MCP Tunnel",
+  "description": "Live control panel for mcp-tunnel: toggle Active/Paused, select OpenCode primary & fallback models, manage 429 cooldowns, slots, and sticky sessions.",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": true
+  },
+  "ui_config": {
+    "display_name": "MCP Tunnel",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "MCP Tunnel"
+      }
+    ]
+  }
+}

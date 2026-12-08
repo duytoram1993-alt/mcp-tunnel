@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { loadLiveConfig } from "./config.js";
 import {
   appendMarkdownTurn,
   formatTurnBlock,
@@ -227,16 +228,21 @@ export class OpencodeRunner {
     private readonly store: TunnelStore
   ) {}
 
+  public getLiveConfig(): TunnelConfig {
+    return loadLiveConfig(this.config);
+  }
+
   public async selectCandidateModels(
     overrideModel?: string
   ): Promise<{ models: string[]; skippedCooldowns: Record<string, string> }> {
+    const live = this.getLiveConfig();
     if (overrideModel?.trim()) {
       return { models: [overrideModel.trim()], skippedCooldowns: {} };
     }
 
-    const chain = this.config.allowPaidFallback
-      ? this.config.modelChain
-      : [this.config.modelChain[0]];
+    const chain = live.allowPaidFallback
+      ? live.modelChain
+      : [live.modelChain[0]];
 
     const available: string[] = [];
     const skippedCooldowns: Record<string, string> = {};
@@ -272,20 +278,21 @@ export class OpencodeRunner {
     effectiveMaxSlots: number;
     throttledReason?: string;
   }> {
-    const primaryModel = this.config.modelChain[0];
+    const live = this.getLiveConfig();
+    const primaryModel = live.modelChain[0];
     if (primaryModel) {
       const cd = await this.store.getActiveCooldown(primaryModel);
       if (cd) {
         return {
-          maxSlots: this.config.maxSlots,
+          maxSlots: live.maxSlots,
           effectiveMaxSlots: 1,
           throttledReason: `${primaryModel} in cooldown until ${cd.until} (${cd.reason})`,
         };
       }
     }
     return {
-      maxSlots: this.config.maxSlots,
-      effectiveMaxSlots: this.config.maxSlots,
+      maxSlots: live.maxSlots,
+      effectiveMaxSlots: live.maxSlots,
     };
   }
 
@@ -304,6 +311,13 @@ export class OpencodeRunner {
     plannedModels: string[];
     skippedCooldowns: Record<string, string>;
   }> {
+    const live = this.getLiveConfig();
+    if (!live.enabled) {
+      throw new Error(
+        "mcp-tunnel is currently PAUSED by the user in the MCP-Tunnel Dashboard UI. Handle this task directly on Neon."
+      );
+    }
+
     const current = await this.store.getTask(params.taskId, params.workspace);
 
     if (current.status === "closed") {
@@ -375,7 +389,7 @@ export class OpencodeRunner {
         throw new Error(
           throttledReason
             ? `Slot "s2" is disabled while free model is in cooldown (${throttledReason}).`
-            : `Slot "s2" is disabled because TUNNEL_MAX_SLOTS=${this.config.maxSlots}.`
+            : `Slot "s2" is disabled because maxSlots=${live.maxSlots}.`
         );
       }
       if (busySlots.has("s2")) {
@@ -602,10 +616,11 @@ export class OpencodeRunner {
         liveState.lastAck?.by === "deepseek" &&
         liveState.lastAck?.round === task.round;
 
+      const live = this.getLiveConfig();
       const contextTokens = result.lastContextTokens;
       const contextUsagePct =
         contextTokens !== undefined
-          ? Math.round((contextTokens / this.config.contextLimit) * 1000) / 10
+          ? Math.round((contextTokens / live.contextLimit) * 1000) / 10
           : undefined;
       const finalSessionId =
         result.sessionId ?? sessionToUse ?? liveState.sessionId;
@@ -613,7 +628,7 @@ export class OpencodeRunner {
         contextTokens !== undefined &&
         Boolean(finalSessionId) &&
         contextTokens >=
-          Math.floor(this.config.contextLimit * this.config.compactThreshold);
+          Math.floor(live.contextLimit * live.compactThreshold);
       const compactedAt = shouldCompact ? new Date().toISOString() : undefined;
 
       const contextFields =
@@ -674,7 +689,7 @@ export class OpencodeRunner {
       if (finalQuotaHit) {
         await this.store.setModelCooldown(
           model,
-          this.config.freeCooldownMinutes,
+          live.freeCooldownMinutes,
           finalQuotaHit
         );
         lastFailure = `Model "${model}" hit quota/rate limit (${finalQuotaHit})`;
@@ -687,8 +702,8 @@ export class OpencodeRunner {
       } else if (result.timedOut) {
         lastFailure =
           result.timeoutReason === "idle"
-            ? `OpenCode stalled (no output for ${this.config.idleTimeoutSec}s) on model "${model}".`
-            : `OpenCode exceeded max turn timeout (${this.config.turnTimeoutSec}s) on model "${model}".`;
+            ? `OpenCode stalled (no output for ${live.idleTimeoutSec}s) on model "${model}".`
+            : `OpenCode exceeded max turn timeout (${live.turnTimeoutSec}s) on model "${model}".`;
         await this.appendLog(task.logPath, `\n[TIMEOUT] ${lastFailure}\n`);
         break;
       } else if (result.exitCode === 0) {
@@ -790,9 +805,10 @@ export class OpencodeRunner {
     const logStream = fs.createWriteStream(params.task.logPath, { flags: "a" });
 
     return new Promise((resolve) => {
-      const child = spawn(this.config.opencodeBin, args, {
+      const live = this.getLiveConfig();
+      const child = spawn(live.opencodeBin, args, {
         cwd: params.task.executionCwd ?? params.task.workspace,
-        env: buildSpawnEnv(this.config.opencodeBin),
+        env: buildSpawnEnv(live.opencodeBin),
         stdio: ["ignore", "pipe", "pipe"],
       });
 
@@ -852,7 +868,7 @@ export class OpencodeRunner {
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(
           () => triggerTimeout("idle"),
-          this.config.idleTimeoutSec * 1000
+          live.idleTimeoutSec * 1000
         );
       };
 
@@ -894,7 +910,7 @@ export class OpencodeRunner {
       resetIdleTimer();
       totalTimer = setTimeout(
         () => triggerTimeout("total"),
-        this.config.turnTimeoutSec * 1000
+        live.turnTimeoutSec * 1000
       );
 
       child.on("error", (err) => {

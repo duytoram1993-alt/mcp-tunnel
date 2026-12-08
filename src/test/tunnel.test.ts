@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { saveConfigOverrides } from "../config.js";
 import { appendMarkdownTurn, formatTurnBlock, readMarkdownSlice } from "../markdown.js";
 import {
   buildDeepseekPrompt,
@@ -31,6 +32,7 @@ async function makeTempDir(prefix: string): Promise<string> {
 function makeConfig(globalStateDir: string, opencodeBin: string): TunnelConfig {
   return {
     role: "neon",
+    enabled: true,
     modelChain: ["opencode/deepseek-v4.1-flash-free", "deepseek/deepseek-flash"],
     allowPaidFallback: true,
     freeCooldownMinutes: 30,
@@ -1188,6 +1190,66 @@ process.exit(0);
     assert.equal(disc.discarded, true);
     const st = await getWorktreeStatus(d.task.executionCwd!);
     assert.equal(st.dirty, false);
+  } finally {
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+test("live config.json supports instant Active/Paused toggle and live OpenCode model switching without restart", async () => {
+  const ws = await makeTempDir("tunnel-ws-livecfg-");
+  const globalDir = await makeTempDir("tunnel-global-livecfg-");
+  const mockBin = path.join(globalDir, "mock-livecfg.mjs");
+
+  const mockScript = `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const mIdx = args.indexOf("--model");
+const model = mIdx >= 0 ? args[mIdx + 1] : "unknown";
+console.log(JSON.stringify({ type: "text", sessionID: "ses_live", part: { text: "ran " + model } }));
+process.exit(0);
+`;
+
+  try {
+    await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+    const config = makeConfig(globalDir, mockBin);
+    const store = new TunnelStore(config);
+    const runner = new OpencodeRunner(config, store);
+
+    const t1 = await store.createTask({
+      workspace: ws,
+      title: "Live config test",
+      content: "### Goal\n- Test live pause and model switch",
+    });
+
+    // Pause via live config.json -> immediate block without restarting runner
+    saveConfigOverrides(globalDir, { enabled: false });
+    await assert.rejects(
+      () => runner.dispatchInBackground({ taskId: t1.taskId, workspace: ws }),
+      /PAUSED/i
+    );
+
+    // Resume + switch primary model live via config.json
+    saveConfigOverrides(globalDir, {
+      enabled: true,
+      modelChain: ["deepseek/deepseek-v4-pro", "deepseek/deepseek-flash"],
+    });
+    const dispatched = await runner.dispatchInBackground({
+      taskId: t1.taskId,
+      workspace: ws,
+    });
+    assert.deepEqual(dispatched.plannedModels, [
+      "deepseek/deepseek-v4-pro",
+      "deepseek/deepseek-flash",
+    ]);
+
+    const waited = await store.waitForState(
+      t1.taskId,
+      ws,
+      (s) => s.status !== "running_support",
+      10_000
+    );
+    assert.equal(waited.state.status, "waiting_review");
+    assert.equal(waited.state.lastModelUsed, "deepseek/deepseek-v4-pro");
   } finally {
     await fsp.rm(ws, { recursive: true, force: true });
     await fsp.rm(globalDir, { recursive: true, force: true });

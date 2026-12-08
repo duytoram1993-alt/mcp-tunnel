@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCP Tunnel Dashboard</title>
+  <script src="/preload.js"></script>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    body {
+      background-color: #0c0d14;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+    .custom-scrollbar::-webkit-scrollbar-track { background: rgba(255,255,255,0.02); }
+    .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 4px; }
+    .spinning { animation: spin 0.8s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="p-3 sm:p-4 select-none custom-scrollbar text-sm">
+  <div class="max-w-3xl mx-auto bg-[#131522] border border-white/[0.08] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4">
+
+    <!-- Header + Master Toggle -->
+    <div class="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08] flex-wrap">
+      <div class="flex items-center gap-3">
+        <div id="logo-box" class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base font-semibold tracking-tight text-white">MCP Tunnel</h1>
+            <span id="version-badge" class="text-[11px] px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400 font-mono">v1.2.0</span>
+          </div>
+          <p class="text-xs text-slate-400">Neon Lead ⇄ OpenCode Support</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="toggle-btn" onclick="toggleTunnel()" class="flex items-center gap-2 px-3.5 py-2 rounded-xl border font-medium text-xs transition cursor-pointer bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25">
+          <span id="toggle-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="toggle-label">ACTIVE</span>
+        </button>
+        <button onclick="loadAll(true)" title="Refresh" class="p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 cursor-pointer">
+          <svg id="refresh-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+            <path d="M21 3v5h-5" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Paused Banner -->
+    <div id="paused-banner" class="hidden rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs text-amber-200 flex items-center justify-between gap-2">
+      <span><strong>MCP Tunnel đang TẠM DỪNG (Paused):</strong> mọi lệnh giao việc sang OpenCode sẽ bị chặn ngay để Neon xử lý trực tiếp.</span>
+      <button onclick="toggleTunnel()" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-medium cursor-pointer shrink-0">Bật lại</button>
+    </div>
+
+    <!-- Model Selection Card -->
+    <div class="rounded-xl bg-[#0e101b] border border-white/[0.07] p-4 space-y-3.5">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">OpenCode Model Routing</h2>
+        <button onclick="refreshModels()" class="text-[11px] px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 border border-white/[0.08] cursor-pointer">
+          ↻ Refresh OpenCode Models
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-[11px] text-slate-400 mb-1">Primary Model (ưu tiên chạy trước)</label>
+          <select id="primary-model" onchange="saveModelSettings()" class="w-full bg-[#161929] border border-white/[0.12] rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-400"></select>
+        </div>
+
+        <div>
+          <label class="block text-[11px] text-slate-400 mb-1">Fallback Model (khi dính 429 / quota)</label>
+          <select id="fallback-model" onchange="saveModelSettings()" class="w-full bg-[#161929] border border-white/[0.12] rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-400"></select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+        <label class="flex items-center justify-between gap-2 bg-[#161929] border border-white/[0.08] rounded-lg px-3 py-2 cursor-pointer">
+          <span class="text-xs text-slate-300">Auto Fallback</span>
+          <input id="allow-fallback" type="checkbox" onchange="saveModelSettings()" class="accent-indigo-500 w-4 h-4 cursor-pointer" />
+        </label>
+
+        <div class="flex items-center justify-between gap-2 bg-[#161929] border border-white/[0.08] rounded-lg px-3 py-1.5">
+          <span class="text-xs text-slate-300">Max Slots</span>
+          <select id="max-slots" onchange="saveModelSettings()" class="bg-[#0e101b] border border-white/[0.1] rounded px-2 py-1 text-xs text-slate-100">
+            <option value="1">1 (s1 only)</option>
+            <option value="2">2 (s1 + s2)</option>
+          </select>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 bg-[#161929] border border-white/[0.08] rounded-lg px-3 py-1.5">
+          <span class="text-xs text-slate-300">Compact ≥</span>
+          <select id="compact-threshold" onchange="saveModelSettings()" class="bg-[#0e101b] border border-white/[0.1] rounded px-2 py-1 text-xs text-slate-100">
+            <option value="0.6">60% (120k)</option>
+            <option value="0.75">75% (150k)</option>
+            <option value="0.85">85% (170k)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="models-error" class="hidden text-[11px] text-amber-300"></div>
+    </div>
+
+    <!-- Live Status Metrics -->
+    <div class="grid grid-cols-3 gap-2.5">
+      <div class="rounded-xl bg-[#0e101b] border border-white/[0.07] p-3">
+        <div class="text-[11px] text-slate-400">Effective Slots</div>
+        <div id="stat-slots" class="text-sm font-semibold text-white mt-0.5">—</div>
+      </div>
+      <div class="rounded-xl bg-[#0e101b] border border-white/[0.07] p-3">
+        <div class="text-[11px] text-slate-400">Watchdog</div>
+        <div id="stat-timeouts" class="text-sm font-semibold text-white mt-0.5">—</div>
+      </div>
+      <div class="rounded-xl bg-[#0e101b] border border-white/[0.07] p-3 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[11px] text-slate-400">429 Cooldowns</div>
+          <div id="stat-cooldowns" class="text-sm font-semibold text-emerald-400 mt-0.5">None</div>
+        </div>
+        <button id="clear-cd-btn" onclick="clearCooldown()" class="hidden text-[11px] px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 cursor-pointer">Clear</button>
+      </div>
+    </div>
+
+    <!-- Sticky Workspace Sessions -->
+    <div class="rounded-xl bg-[#0e101b] border border-white/[0.07] p-4 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Warm Sticky Sessions</h2>
+        <span class="text-[11px] text-slate-500">Giữ prompt-cache hit ~98%</span>
+      </div>
+      <div id="sessions-list" class="space-y-1.5 text-xs text-slate-400">Loading...</div>
+    </div>
+
+    <!-- Recent Tasks -->
+    <div class="rounded-xl bg-[#0e101b] border border-white/[0.07] p-4 space-y-2.5">
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Recent Tunnel Tasks</h2>
+      <div id="tasks-list" class="space-y-1.5 max-h-60 overflow-y-auto custom-scrollbar text-xs text-slate-400">Loading...</div>
+    </div>
+
+    <div id="toast" class="hidden fixed bottom-4 right-4 px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-medium shadow-xl"></div>
+  </div>
+
+  <script>
+    let currentState = null;
+
+    async function apiFetch(route, options = {}) {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get("token");
+      let finalUrl = route;
+      if (token && !finalUrl.includes("token=")) {
+        finalUrl += (finalUrl.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
+      }
+      const headers = new Headers(options.headers || {});
+      if (options.body && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      if (token && !headers.has("X-Sidecar-Token")) {
+        headers.set("X-Sidecar-Token", token);
+      }
+      if (window.sidecar && typeof window.sidecar.fetch === "function") {
+        try {
+          return await window.sidecar.fetch(finalUrl, { ...options, headers });
+        } catch {}
+      }
+      return fetch(finalUrl, { ...options, headers });
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 2200);
+    }
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function shortWs(ws) {
+      if (!ws) return "";
+      const parts = ws.split("/").filter(Boolean);
+      return parts.slice(-2).join("/");
+    }
+
+    function populateModelSelects(models, chain) {
+      const primarySel = document.getElementById("primary-model");
+      const fallbackSel = document.getElementById("fallback-model");
+      const all = Array.from(new Set([...(models || []), ...(chain || [])]));
+
+      const labelOf = (m) => (/free/i.test(m) ? `${m}  [FREE]` : m);
+      primarySel.innerHTML = all
+        .map((m) => `<option value="${esc(m)}">${esc(labelOf(m))}</option>`)
+        .join("");
+
+      fallbackSel.innerHTML =
+        `<option value="">None (chỉ dùng Primary)</option>` +
+        all
+          .map((m) => `<option value="${esc(m)}">${esc(labelOf(m))}</option>`)
+          .join("");
+
+      primarySel.value = chain[0] || all[0] || "";
+      fallbackSel.value = chain[1] || "";
+    }
+
+    function render(state) {
+      currentState = state;
+      const cfg = state.config;
+      document.getElementById("version-badge").textContent = "v" + (state.version || "1.2.0");
+
+      // Master toggle UI
+      const btn = document.getElementById("toggle-btn");
+      const dot = document.getElementById("toggle-dot");
+      const label = document.getElementById("toggle-label");
+      const banner = document.getElementById("paused-banner");
+      const logo = document.getElementById("logo-box");
+
+      if (cfg.enabled) {
+        btn.className = "flex items-center gap-2 px-3.5 py-2 rounded-xl border font-medium text-xs transition cursor-pointer bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25";
+        dot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+        label.textContent = "ACTIVE";
+        banner.classList.add("hidden");
+        logo.className = "w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/40 flex items-center justify-center text-emerald-400";
+      } else {
+        btn.className = "flex items-center gap-2 px-3.5 py-2 rounded-xl border font-medium text-xs transition cursor-pointer bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25";
+        dot.className = "w-2 h-2 rounded-full bg-amber-400";
+        label.textContent = "PAUSED";
+        banner.classList.remove("hidden");
+        logo.className = "w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/40 flex items-center justify-center text-amber-400";
+      }
+
+      populateModelSelects(state.availableModels, cfg.modelChain);
+      document.getElementById("allow-fallback").checked = Boolean(cfg.allowPaidFallback);
+      document.getElementById("max-slots").value = String(cfg.maxSlots);
+      document.getElementById("compact-threshold").value = String(cfg.compactThreshold);
+
+      const errEl = document.getElementById("models-error");
+      if (state.modelsError) {
+        errEl.textContent = "OpenCode models warning: " + state.modelsError;
+        errEl.classList.remove("hidden");
+      } else {
+        errEl.classList.add("hidden");
+      }
+
+      document.getElementById("stat-slots").textContent =
+        state.primaryCooldown
+          ? `${state.effectiveMaxSlots}/${cfg.maxSlots} (429 throttle)`
+          : `${state.effectiveMaxSlots}/${cfg.maxSlots} ready`;
+
+      document.getElementById("stat-timeouts").textContent =
+        `${cfg.idleTimeoutSec}s idle / ${cfg.turnTimeoutSec}s max`;
+
+      const cdKeys = Object.keys(state.activeCooldowns || {});
+      const cdEl = document.getElementById("stat-cooldowns");
+      const cdBtn = document.getElementById("clear-cd-btn");
+      if (cdKeys.length === 0) {
+        cdEl.textContent = "None";
+        cdEl.className = "text-sm font-semibold text-emerald-400 mt-0.5";
+        cdBtn.classList.add("hidden");
+      } else {
+        cdEl.textContent = `${cdKeys.length} model(s)`;
+        cdEl.className = "text-sm font-semibold text-rose-400 mt-0.5";
+        cdBtn.classList.remove("hidden");
+      }
+
+      // Sticky sessions
+      const sessEl = document.getElementById("sessions-list");
+      const wsList = state.workspaceSessions || [];
+      if (wsList.length === 0) {
+        sessEl.innerHTML = `<div class="text-slate-500">Chưa có sticky session nào.</div>`;
+      } else {
+        sessEl.innerHTML = wsList
+          .map((w) => {
+            const rows = w.sessions
+              .map(
+                (s) => `
+              <div class="flex items-center justify-between gap-2 bg-[#151828] rounded-lg px-2.5 py-1.5 border border-white/[0.05]">
+                <div class="truncate">
+                  <span class="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono text-[10px] mr-1.5">${esc(s.slot || "s1")}</span>
+                  <span class="text-slate-200 font-mono text-[11px]">${esc(s.model)}</span>
+                  <span class="text-slate-500 text-[10px] ml-1.5">${esc(shortWs(w.workspace))}</span>
+                </div>
+                <button onclick="resetSession(${esc(JSON.stringify(w.workspace))}, ${esc(JSON.stringify(s.slot || "s1"))}, ${esc(JSON.stringify(s.model))})" class="text-[10px] px-2 py-0.5 rounded bg-white/[0.06] hover:bg-rose-500/25 text-slate-300 hover:text-rose-200 cursor-pointer shrink-0">Reset</button>
+              </div>`
+              )
+              .join("");
+            return rows;
+          })
+          .join("");
+      }
+
+      // Recent tasks
+      const tasksEl = document.getElementById("tasks-list");
+      const tasks = state.recentTasks || [];
+      if (tasks.length === 0) {
+        tasksEl.innerHTML = `<div class="text-slate-500">Chưa có task nào.</div>`;
+      } else {
+        const pill = (st) => {
+          if (st === "running_support") return "bg-sky-500/20 text-sky-300";
+          if (st === "waiting_review") return "bg-amber-500/20 text-amber-300";
+          if (st === "error") return "bg-rose-500/20 text-rose-300";
+          return "bg-emerald-500/15 text-emerald-300";
+        };
+        tasksEl.innerHTML = tasks
+          .map((t) => {
+            const ctx = t.contextUsagePct !== null ? `${t.contextUsagePct}% ctx` : "";
+            const iso = t.resolvedIsolation === "worktree" ? "worktree" : "";
+            const reused = t.sessionReused ? "warm" : "";
+            const meta = [t.modelUsed, ctx, iso, reused].filter(Boolean).join(" · ");
+            return `
+              <div class="flex items-center justify-between gap-2 bg-[#151828] rounded-lg px-2.5 py-2 border border-white/[0.05]">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-mono ${pill(t.status)}">${esc(t.status)}</span>
+                    <span class="px-1 py-0.5 rounded bg-white/[0.06] text-slate-300 text-[10px] font-mono">${esc(t.slot)}</span>
+                    <span class="text-slate-200 font-medium truncate">${esc(t.title)}</span>
+                  </div>
+                  <div class="text-[11px] text-slate-500 truncate mt-0.5">${esc(shortWs(t.workspace))}${meta ? " — " + esc(meta) : ""}</div>
+                </div>
+              </div>`;
+          })
+          .join("");
+      }
+    }
+
+    async function loadAll(spin = false) {
+      const icon = document.getElementById("refresh-icon");
+      if (spin) icon.classList.add("spinning");
+      try {
+        const res = await apiFetch("/api/state");
+        if (res.ok) render(await res.json());
+      } finally {
+        if (spin) setTimeout(() => icon.classList.remove("spinning"), 300);
+      }
+    }
+
+    async function toggleTunnel() {
+      if (!currentState) return;
+      const nextEnabled = !currentState.config.enabled;
+      const res = await apiFetch("/api/toggle", {
+        method: "POST",
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (res.ok) {
+        showToast(nextEnabled ? "MCP Tunnel: ACTIVE" : "MCP Tunnel: PAUSED");
+        await loadAll();
+      }
+    }
+
+    async function saveModelSettings() {
+      const primaryModel = document.getElementById("primary-model").value;
+      const fallbackModel = document.getElementById("fallback-model").value;
+      const allowPaidFallback = document.getElementById("allow-fallback").checked;
+      const maxSlots = Number(document.getElementById("max-slots").value);
+      const compactThreshold = Number(document.getElementById("compact-threshold").value);
+
+      const res = await apiFetch("/api/config", {
+        method: "POST",
+        body: JSON.stringify({
+          primaryModel,
+          fallbackModel,
+          allowPaidFallback,
+          maxSlots,
+          compactThreshold,
+        }),
+      });
+      if (res.ok) {
+        showToast(`Saved: ${primaryModel}`);
+        await loadAll();
+      }
+    }
+
+    async function refreshModels() {
+      const res = await apiFetch("/api/models", {
+        method: "POST",
+        body: JSON.stringify({ refresh: true }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        showToast(`Loaded ${(d.models || []).length} OpenCode models`);
+        await loadAll();
+      }
+    }
+
+    async function clearCooldown() {
+      const res = await apiFetch("/api/clear-cooldown", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        showToast("Cleared 429 cooldowns");
+        await loadAll();
+      }
+    }
+
+    async function resetSession(workspace, slot, model) {
+      const res = await apiFetch("/api/reset-session", {
+        method: "POST",
+        body: JSON.stringify({ workspace, slot, model }),
+      });
+      if (res.ok) {
+        showToast(`Reset ${slot} session`);
+        await loadAll();
+      }
+    }
+
+    loadAll();
+    setInterval(() => loadAll(false), 6000);
+  </script>
+</body>
+</html>
