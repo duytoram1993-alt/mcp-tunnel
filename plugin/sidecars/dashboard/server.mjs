@@ -407,25 +407,71 @@ if (isSidecarEnv) {
   console.log("[mcp-tunnel sidecar] dashboard running");
 } else {
   const port = Number.parseInt(process.env.PORT || "8766", 10);
+  const host = process.env.HOST || "127.0.0.1";
+  const iconFile = path.join(__dirname, "../../assets/icon.svg");
+
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url || "/", `http://127.0.0.1:${port}`);
+    const url = new URL(req.url || "/", `http://${host}:${port}`);
+    // Strip optional subpath prefix before /api/ if reverse-proxied under a subpath
+    const apiIdx = url.pathname.indexOf("/api/");
+    const normalizedPath = apiIdx >= 0 ? url.pathname.slice(apiIdx) : url.pathname;
+
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
       res.end(getRenderedHtml());
       return;
     }
+    if (req.method === "GET" && url.pathname.endsWith("/preload.js")) {
+      res.writeHead(200, {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Cache-Control": "public, max-age=3600",
+      });
+      res.end("// standalone mode\n");
+      return;
+    }
+    if (req.method === "GET" && (url.pathname === "/favicon.svg" || url.pathname === "/favicon.ico")) {
+      if (fs.existsSync(iconFile)) {
+        res.writeHead(200, {
+          "Content-Type": "image/svg+xml",
+          "Cache-Control": "public, max-age=86400",
+        });
+        res.end(fs.readFileSync(iconFile));
+        return;
+      }
+    }
+    if (req.method === "GET" && url.pathname === "/health") {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      });
+      res.end(JSON.stringify({ ok: true, service: "mcp-tunnel-dashboard", port }));
+      return;
+    }
+
     const finish = async (payload) => {
       try {
-        const out = await handleRoute(url.pathname, payload);
+        const out = await handleRoute(normalizedPath, payload);
         if (out === null) {
-          res.writeHead(404, { "Content-Type": "application/json" });
+          res.writeHead(404, {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+          });
           res.end(JSON.stringify({ error: "Not found" }));
           return;
         }
-        res.writeHead(200, { "Content-Type": "application/json" });
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        });
         res.end(JSON.stringify(out));
       } catch (e) {
-        res.writeHead(500, { "Content-Type": "application/json" });
+        res.writeHead(500, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        });
         res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
       }
     };
@@ -440,13 +486,16 @@ if (isSidecarEnv) {
         try {
           void finish(JSON.parse(body || "{}"));
         } catch (e) {
-          res.writeHead(400, { "Content-Type": "application/json" });
+          res.writeHead(400, {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+          });
           res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
         }
       });
     }
   });
-  server.listen(port, "127.0.0.1", () => {
-    console.log(`[mcp-tunnel sidecar] standalone http://127.0.0.1:${port}`);
+  server.listen(port, host, () => {
+    console.log(`[mcp-tunnel sidecar] standalone http://${host}:${port}`);
   });
 }
