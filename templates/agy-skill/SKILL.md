@@ -12,19 +12,20 @@ description: >-
 
 Use `mcp-tunnel` to offload **well-scoped light-to-medium** coding, test writing, and localized analysis to DeepSeek (`opencode/deepseek-v4.1-flash-free` with automatic fallback to `deepseek/deepseek-flash` on quota/rate-limit) while keeping Neon in charge of architecture, task triage/decomposition, complex debugging, verification, and final approval.
 
-## Step 0: Mandatory Pre-Flight Evaluation & Scope Gate (Prevent 300s Timeouts)
-**NEVER send a task blindly to `mcp-tunnel`.** Before creating or sending any round, Neon MUST evaluate task weight and accuracy risk:
+## Step 0: Mandatory Pre-Flight Evaluation & Scope Gate
+**NEVER send a task blindly to `mcp-tunnel`.** For multi-step/multi-module tasks, activate **`tunnel-planner`** first to decompose into atomic slices and choose the model/slot route. For single bounded tasks, verify the **4 Gates** (`Bulk`, `Decided`, `Verifiable`, `Contained` ≤ 3 files):
 
 | Task Weight | Characteristics | Action |
 |---|---|---|
-| **Trivial** | Short Q&A, 1–2 line edit, quick lookup | **Neon handles directly** (faster, no tunnel overhead). |
-| **Light → Medium** | Clear single goal, ~1–3 files (or 1 isolated module), concrete acceptance criteria, low ambiguity (e.g., unit tests, localized feature/refactor, boilerplate, bounded review) | **Delegate via `mcp-tunnel`** with exact file paths and concise English spec. |
-| **Heavy / Complex** | Multi-module/repo-wide refactor, ambiguous architecture, deep multi-layer debugging, large cross-file synthesis, or high accuracy risk likely to exceed the **300s turn timeout** | **DO NOT send monolithically.** Neon designs the plan first and **splits into small independent Light/Medium rounds** (1–3 files per round), OR **Neon handles the complex core directly** and delegates only bounded leaf work. |
+| **Trivial** | Short Q&A, <~40 lines, quick lookup | **Neon handles directly** (faster, no tunnel overhead). |
+| **Light → Medium** | Passes all 4 gates: clear single goal, 1–3 files, exact signatures/paths decided, concrete verification command | **Delegate via `mcp-tunnel`** with exact file paths and concise English spec. |
+| **Heavy / Complex** | Multi-module refactor, ambiguous architecture, deep debugging, security/auth core, or high accuracy risk | **Use `tunnel-planner`**: split into small independent Light/Medium slices, OR **Neon handles the complex core directly**. |
 
 ### Hard Per-Round Scope Limits
-- Target **1 focused objective** and **≤ 3 files** (or a single self-contained module) per round so DeepSeek finishes well under the 300s turn limit.
-- Always list **exact relative file paths** and **concrete verification commands/criteria** — never send open-ended "inspect the whole repo and refactor everything" prompts.
-- **On timeout or low-accuracy output:** NEVER resend the same heavy spec unchanged. Immediately narrow scope, split into smaller rounds, or take over directly on Neon.
+- Target **1 focused objective** and **≤ 3 files** (or a single self-contained module) per round.
+- Always list **exact relative file paths**, **decided signatures/interfaces**, and **concrete verification commands** — never send open-ended "inspect the whole repo and refactor everything" prompts.
+- **If `mcp-tunnel` returns PAUSED**: immediately handle the task directly on Neon without retrying tunnel tools.
+- **On timeout (`180s idle / 600s max`) or low-accuracy output:** NEVER resend the same heavy spec unchanged. Immediately narrow scope, split into smaller slices, or take over directly on Neon.
 
 ### Parallel Slot Gate (Default = 1 Slot `s1`; Max 2 Slots `s1` + `s2`)
 - **Default is ALWAYS 1 slot (`s1`, main workspace).** Never open `s2` when `s1` is idle.
@@ -86,15 +87,20 @@ Then **autonomously decide** whether there is independent work Neon can do right
   - Let the background `--wait` task run and **stop calling tools** (do NOT loop `tunnel_wait_reply`!). Antigravity will reactively wake Neon up the moment `--wait` exits with DeepSeek's JSON delta — spending **zero polling tokens**.
 - *(Fallback only if `run_command` is unavailable: call `tunnel_wait_reply(task_id, workspace, timeout_sec=60)`.)*
 
-### 4. Review, Verify, and Either Iterate or Close
-When the background `--wait` notification arrives, inspect the returned JSON (`delta_markdown`, `model_used`, `fallback_reason`, `session_id`, `session_reused`, `context_tokens`, `context_usage_pct`, `compaction_triggered`):
-- Verify the files DeepSeek listed (read diff / run key tests).
-- **If timed out (300s) or inaccurate**: do NOT retry the same broad brief — split into smaller slices or finish the tricky part directly on Neon.
+### 4. Two-Stage Review, Fresh Verification, and Close
+When the background `--wait` notification arrives, inspect the returned JSON (`delta_markdown`, `slot`, `resolved_isolation`, `worktree_changed_files`, `model_used`, `fallback_reason`, `session_id`, `session_reused`, `context_tokens`, `context_usage_pct`, `compaction_triggered`).
+
+**Iron Law**: A worker's "done" summary is NEVER sufficient evidence on its own. Always run a **2-Stage Review**:
+1. **Stage 1 — Spec Compliance**: Check `git diff` / changed files against every acceptance criterion and constraint (no missing items, no out-of-scope edits).
+2. **Stage 2 — Code Quality & Fresh Verification**: Inspect edge cases/type safety, and confirm fresh passing build/test output (for `s2` worktree tasks, run `apply_slot` first, then run the full test suite on the main workspace to verify integration).
+
+- **If timed out or inaccurate**: do NOT retry the same broad brief — split into smaller slices or finish the tricky part directly on Neon.
 - **If small revisions needed**:
   1. Call `tunnel_append_md(task_id, workspace, content)` with concise English review feedback.
   2. Call `tunnel_send_ok(task_id, workspace)` to start the next round (reuses the warm OpenCode session automatically) and repeat Step 3.
 - **If satisfied**:
-  - Call `tunnel_manage_tasks(action="close", task_id=..., workspace=..., verdict="approved")` and move directly into the next slice you already planned!
+  - For `s2` worktree tasks: apply via `tunnel_manage_tasks(action="apply_slot", workspace=..., slot="s2")` (or `discard_slot` if rejected) and verify integrated tests.
+  - Call `tunnel_manage_tasks(action="close", task_id=..., workspace=..., verdict="approved")` and move directly into the next planned slice!
 
 ## Troubleshooting, Quota, Sessions & Manual Compaction
 - Check active cooldowns, timeouts & effective slot cap: `tunnel_manage_tasks(action="quota_status")`.

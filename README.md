@@ -50,7 +50,7 @@ npm test
 ```
 
 ### 2. Cài trên Antigravity (`agy` — dạng Plugin kèm Sidecar Dashboard, khuyến nghị)
-Copy thư mục `plugin/` vào `~/.gemini/config/plugins/mcp-tunnel/` (đã đóng gói sẵn MCP server + Skill `deepseek-tunnel` + Rule `AGENTS.md` + Sidecar Dashboard UI):
+Copy thư mục `plugin/` vào `~/.gemini/config/plugins/mcp-tunnel/` (đã đóng gói sẵn MCP server + 2 Skills `tunnel-planner` & `deepseek-tunnel` + Rule `AGENTS.md` + Sidecar Dashboard UI):
 - Bật/tắt nóng **Active / Paused** ngay trên thanh Auxiliary Pane (**MCP Tunnel**) mà không cần restart `agy`.
 - Chọn trực tiếp **Primary Model** & **Fallback Model** từ danh sách `opencode models` (áp dụng ngay lập tức vào `~/.mcp-tunnel/config.json`).
 - Tắt hẳn toàn bộ plugin qua **Settings → Plugins** hoặc `agy plugin disable mcp-tunnel`.
