@@ -6,6 +6,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -17,6 +18,24 @@ const GLOBAL_DIR = process.env.TUNNEL_GLOBAL_DIR || path.join(HOME, ".mcp-tunnel
 const CONFIG_PATH = path.join(GLOBAL_DIR, "config.json");
 const QUOTA_PATH = path.join(GLOBAL_DIR, "quota-state.json");
 const INDEX_PATH = path.join(GLOBAL_DIR, "index.json");
+
+// Context-Mode shared paths (same schema as plugins/context-mode)
+const CTX_DATA_ROOT = path.join(HOME, ".context-mode");
+const CTX_PROJECTS_DIR = path.join(CTX_DATA_ROOT, "projects");
+const CTX_SETTINGS_PATH =
+  process.env.CONTEXT_MODE_AGY_SETTINGS || path.join(CTX_DATA_ROOT, "agy-settings.json");
+
+const CTX_DEFAULT_SETTINGS = {
+  paused: false,
+  cutoffBytes: 16384,
+  maxAutoIndexBytes: 5 * 1024 * 1024,
+  overwriteShell: true,
+  exemptCategories: ["images", "documents", "media", "archives", "models3d"],
+  customExtensions: [],
+  overrides: {},
+};
+
+const CTX_CATEGORIES = ["images", "documents", "media", "archives", "models3d", "markdown", "data"];
 
 const DEFAULT_CONFIG = {
   enabled: true,
@@ -245,7 +264,90 @@ function getRenderedHtml() {
 
 function getPluginVersion() {
   const pkg = readJsonSafe(path.join(__dirname, "../../plugin.json"), {});
-  return pkg.version || "1.2.0";
+  return pkg.version || "1.3.0";
+}
+
+function loadCtxSettings() {
+  const raw = readJsonSafe(CTX_SETTINGS_PATH, {});
+  return {
+    ...CTX_DEFAULT_SETTINGS,
+    ...raw,
+    paused: Boolean(raw.paused),
+    cutoffBytes:
+      raw.cutoffBytes !== undefined && Number.isFinite(Number(raw.cutoffBytes))
+        ? Math.max(0, Math.floor(Number(raw.cutoffBytes)))
+        : CTX_DEFAULT_SETTINGS.cutoffBytes,
+    maxAutoIndexBytes:
+      raw.maxAutoIndexBytes !== undefined && Number.isFinite(Number(raw.maxAutoIndexBytes))
+        ? Math.max(0, Math.floor(Number(raw.maxAutoIndexBytes)))
+        : CTX_DEFAULT_SETTINGS.maxAutoIndexBytes,
+    overwriteShell:
+      raw.overwriteShell !== undefined ? Boolean(raw.overwriteShell) : true,
+    exemptCategories: Array.isArray(raw.exemptCategories)
+      ? raw.exemptCategories
+      : [...CTX_DEFAULT_SETTINGS.exemptCategories],
+    customExtensions: Array.isArray(raw.customExtensions) ? raw.customExtensions : [],
+    overrides: raw.overrides && typeof raw.overrides === "object" ? raw.overrides : {},
+  };
+}
+
+function saveCtxSettings(patch) {
+  const next = { ...loadCtxSettings(), ...patch };
+  writeJsonAtomic(CTX_SETTINGS_PATH, next);
+  return next;
+}
+
+function loadCtxTelemetry() {
+  let projectCount = 0;
+  let totalSources = 0;
+  let totalChunks = 0;
+  let sandboxBytes = 0;
+  let returnedBytes = 0;
+  const recentSources = [];
+
+  try {
+    if (fs.existsSync(CTX_PROJECTS_DIR)) {
+      for (const entry of fs.readdirSync(CTX_PROJECTS_DIR, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const dbPath = path.join(CTX_PROJECTS_DIR, entry.name, "context.db");
+        if (!fs.existsSync(dbPath)) continue;
+        projectCount++;
+        let db;
+        try {
+          db = new DatabaseSync(dbPath, { readOnly: true, timeout: 1500 });
+          const sc = db.prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(chunk_count), 0) AS ch FROM sources").get();
+          totalSources += Number(sc?.cnt || 0);
+          totalChunks += Number(sc?.ch || 0);
+          const ev = db.prepare("SELECT COALESCE(SUM(sandbox_bytes), 0) AS sb, COALESCE(SUM(returned_bytes), 0) AS rb FROM events").get();
+          sandboxBytes += Number(ev?.sb || 0);
+          returnedBytes += Number(ev?.rb || 0);
+          const rows = db.prepare("SELECT id, label, kind, bytes_total, chunk_count, created_at FROM sources ORDER BY created_ts DESC LIMIT 6").all();
+          for (const r of rows) {
+            recentSources.push({ ...r, projectKey: entry.name });
+          }
+        } catch {
+          // Skip locked/incompatible DBs
+        } finally {
+          try { db?.close(); } catch {}
+        }
+      }
+    }
+  } catch {}
+
+  const savedBytes = Math.max(0, sandboxBytes - returnedBytes);
+  const savedPct = sandboxBytes > 0 ? Math.round((savedBytes / sandboxBytes) * 1000) / 10 : 0;
+  recentSources.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+
+  return {
+    projectCount,
+    totalSources,
+    totalChunks,
+    sandboxBytes,
+    returnedBytes,
+    savedBytes,
+    savedPct,
+    recentSources: recentSources.slice(0, 12),
+  };
 }
 
 async function handleRoute(route, data = {}) {
@@ -368,6 +470,50 @@ async function handleRoute(route, data = {}) {
     return { ok: true, workspace: ws };
   }
 
+  // ---- Context-Mode Control Routes ----
+  if (route === "/api/ctx/state") {
+    return {
+      ok: true,
+      settings: loadCtxSettings(),
+      categories: CTX_CATEGORIES,
+      telemetry: loadCtxTelemetry(),
+    };
+  }
+
+  if (route === "/api/ctx/toggle") {
+    const cur = loadCtxSettings();
+    const paused =
+      data.paused !== undefined
+        ? Boolean(data.paused === true || data.paused === "true" || data.paused === "1")
+        : !cur.paused;
+    const settings = saveCtxSettings({ paused });
+    return { ok: true, paused: settings.paused, settings };
+  }
+
+  if (route === "/api/ctx/config") {
+    const cur = loadCtxSettings();
+    const patch = {};
+    if (typeof data.paused === "boolean") patch.paused = data.paused;
+    if (typeof data.overwriteShell === "boolean") patch.overwriteShell = data.overwriteShell;
+    if (data.cutoffBytes !== undefined) {
+      const n = Number(data.cutoffBytes);
+      if (Number.isFinite(n) && n >= 0) patch.cutoffBytes = Math.floor(n);
+    }
+    if (data.maxAutoIndexBytes !== undefined) {
+      const n = Number(data.maxAutoIndexBytes);
+      if (Number.isFinite(n) && n >= 0) patch.maxAutoIndexBytes = Math.floor(n);
+    }
+    if (typeof data.toggleCategory === "string" && CTX_CATEGORIES.includes(data.toggleCategory)) {
+      const cat = data.toggleCategory;
+      const set = new Set(cur.exemptCategories);
+      if (set.has(cat)) set.delete(cat);
+      else set.add(cat);
+      patch.exemptCategories = [...set];
+    }
+    const settings = saveCtxSettings(patch);
+    return { ok: true, settings };
+  }
+
   return null;
 }
 
@@ -394,6 +540,9 @@ const ROUTES = [
   "/api/config",
   "/api/clear-cooldown",
   "/api/reset-session",
+  "/api/ctx/state",
+  "/api/ctx/toggle",
+  "/api/ctx/config",
 ];
 
 if (isSidecarEnv) {

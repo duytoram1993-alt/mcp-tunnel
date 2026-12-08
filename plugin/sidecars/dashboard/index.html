@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0c0d14" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>MCP Tunnel</title>
+  <title>AGY Dashboard</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <script src="/preload.js"></script>
   <style>
@@ -30,7 +30,7 @@
       --rose-bg: rgba(244, 63, 94, 0.18);
       --rose-bd: rgba(244, 63, 94, 0.42);
       --indigo: #818cf8;
-      --indigo-bg: rgba(99, 102, 241, 0.2);
+      --indigo-bg: rgba(99, 102, 241, 0.22);
       --sky: #38bdf8;
       --sky-bg: rgba(14, 165, 233, 0.18);
     }
@@ -57,7 +57,7 @@
     }
     .hidden { display: none !important; }
 
-    /* Row 1: Single-line Top Bar */
+    /* Top Bar with [Tunnel | Ctx] switcher */
     .topbar {
       display: flex;
       align-items: center;
@@ -67,16 +67,43 @@
     .topbar-left {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 6px;
       min-width: 0;
     }
+    .topbar-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+
+    .seg {
+      display: inline-flex;
+      background: var(--input);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 2px;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .seg-btn {
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .seg-btn.active {
+      background: var(--indigo-bg);
+      color: #e0e7ff;
+    }
+
     .btn-toggle {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 6px 11px;
+      gap: 5px;
+      padding: 5px 10px;
       border-radius: 999px;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.03em;
       cursor: pointer;
@@ -95,14 +122,6 @@
     .dot.paused { background: var(--amber); animation: none; }
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
-    .brand-txt {
-      font-size: 12.5px;
-      font-weight: 650;
-      color: #fff;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
     .meta-pill {
       font-size: 10.5px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -112,29 +131,30 @@
       color: var(--muted);
       white-space: nowrap;
     }
+    .meta-pill.green { background: var(--green-bg); color: #6ee7b7; }
     .meta-pill.warn { background: var(--rose-bg); color: #fecdd3; border: 1px solid var(--rose-bd); cursor: pointer; }
 
-    .topbar-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
     .btn-icon {
-      width: 30px; height: 30px; border-radius: 9px;
+      width: 28px; height: 28px; border-radius: 8px;
       border: 1px solid var(--border); background: rgba(255, 255, 255, 0.05);
       color: var(--text); cursor: pointer;
       display: inline-flex; align-items: center; justify-content: center;
-      font-size: 13px;
     }
     .btn-icon:active { background: rgba(255, 255, 255, 0.14); }
     .spinning { animation: spin 0.7s linear infinite; }
     @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
-    /* Rows 2 & 3: Compact inline model pickers */
+    .pane { display: flex; flex-direction: column; gap: 7px; }
+
+    /* Compact inline model pickers */
     .model-row {
       display: grid;
-      grid-template-columns: 34px minmax(0, 1fr);
+      grid-template-columns: 32px minmax(0, 1fr);
       align-items: center;
       gap: 6px;
     }
     .tag {
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 700;
       text-align: center;
       padding: 5px 0;
@@ -157,19 +177,19 @@
     }
     select.model-sel:focus { border-color: var(--indigo); }
 
-    /* Row 4: Single-line quick switches */
+    /* Single-line quick switches & category chips */
     .quick-row {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       flex-wrap: nowrap;
       overflow-x: auto;
     }
     .chip {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 4px 8px;
+      gap: 4px;
+      padding: 4px 7px;
       border-radius: 8px;
       background: var(--input);
       border: 1px solid var(--border);
@@ -202,16 +222,17 @@
       flex-shrink: 0;
     }
     .chip-btn.active { background: var(--indigo-bg); border-color: rgba(129, 140, 248, 0.45); color: #e0e7ff; }
+    .chip-btn.on { background: var(--green-bg); border-color: var(--green-bd); color: #6ee7b7; }
     .chip-btn.rose { background: var(--rose-bg); border-color: var(--rose-bd); color: #fecdd3; }
 
-    /* Collapsible drawer */
+    /* Collapsible drawers */
     .drawer {
       border-top: 1px solid var(--border);
-      padding-top: 7px;
+      padding-top: 6px;
       display: flex;
       flex-direction: column;
       gap: 5px;
-      max-height: 170px;
+      max-height: 160px;
       overflow-y: auto;
     }
     .item {
@@ -278,19 +299,22 @@
 </head>
 <body>
   <div class="wrap">
-    <!-- Row 1: Master Toggle + Live Status + Refresh -->
+    <!-- Top Bar: Active Toggle + Status + [Tunnel | Ctx] Tab Switcher + Refresh -->
     <div class="topbar">
       <div class="topbar-left">
-        <button id="toggle-btn" class="btn-toggle" onclick="toggleTunnel()">
-          <span id="toggle-dot" class="dot"></span>
-          <span id="toggle-label">ACTIVE</span>
+        <button id="master-toggle-btn" class="btn-toggle" onclick="toggleCurrentTab()">
+          <span id="master-toggle-dot" class="dot"></span>
+          <span id="master-toggle-label">ACTIVE</span>
         </button>
-        <span class="brand-txt">Tunnel</span>
-        <span id="stat-slots" class="meta-pill">—</span>
+        <span id="stat-main" class="meta-pill">—</span>
         <span id="stat-cd" class="meta-pill hidden" onclick="clearCooldown()" title="Tap to clear 429 cooldown">429</span>
       </div>
       <div class="topbar-right">
-        <button class="btn-icon" onclick="refreshModels()" title="Refresh OpenCode models">
+        <div class="seg" role="tablist">
+          <button id="view-tunnel" class="seg-btn active" onclick="switchView('tunnel')">Tunnel</button>
+          <button id="view-ctx" class="seg-btn" onclick="switchView('ctx')">Ctx</button>
+        </div>
+        <button class="btn-icon" onclick="handleRefresh()" title="Refresh">
           <svg id="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
             <path d="M21 3v5h-5" />
@@ -299,55 +323,100 @@
       </div>
     </div>
 
-    <!-- Row 2: Primary Model -->
-    <div class="model-row">
-      <span class="tag" title="Primary Model">1st</span>
-      <select id="primary-model" class="model-sel" onchange="saveModelSettings()"></select>
-    </div>
-
-    <!-- Row 3: Fallback Model -->
-    <div class="model-row">
-      <span class="tag fb" title="Fallback Model on 429">2nd</span>
-      <select id="fallback-model" class="model-sel" onchange="saveModelSettings()"></select>
-    </div>
-
-    <!-- Row 4: Quick Controls + Collapsible Drawer Tabs -->
-    <div class="quick-row">
-      <label class="chip" style="cursor:pointer;">
-        <input id="allow-fallback" type="checkbox" onchange="saveModelSettings()" />
-        <span>FB</span>
-      </label>
-      <div class="chip">
-        <span>Slot</span>
-        <select id="max-slots" onchange="saveModelSettings()">
-          <option value="1">1</option>
-          <option value="2">2</option>
-        </select>
+    <!-- PANE 1: MCP Tunnel -->
+    <div id="pane-tunnel" class="pane">
+      <div class="model-row">
+        <span class="tag" title="Primary Model">1st</span>
+        <select id="primary-model" class="model-sel" onchange="saveModelSettings()"></select>
       </div>
-      <div class="chip">
-        <span>Cmp</span>
-        <select id="compact-threshold" onchange="saveModelSettings()">
-          <option value="0.6">60%</option>
-          <option value="0.75">75%</option>
-          <option value="0.85">85%</option>
-        </select>
+
+      <div class="model-row">
+        <span class="tag fb" title="Fallback Model on 429">2nd</span>
+        <select id="fallback-model" class="model-sel" onchange="saveModelSettings()"></select>
       </div>
-      <button id="tab-sessions" class="chip-btn" onclick="toggleDrawer('sessions')">Sessions (0)</button>
-      <button id="tab-tasks" class="chip-btn" onclick="toggleDrawer('tasks')">Tasks (0)</button>
+
+      <div class="quick-row">
+        <label class="chip" style="cursor:pointer;">
+          <input id="allow-fallback" type="checkbox" onchange="saveModelSettings()" />
+          <span>FB</span>
+        </label>
+        <div class="chip">
+          <span>Slot</span>
+          <select id="max-slots" onchange="saveModelSettings()">
+            <option value="1">1</option>
+            <option value="2">2</option>
+          </select>
+        </div>
+        <div class="chip">
+          <span>Cmp</span>
+          <select id="compact-threshold" onchange="saveModelSettings()">
+            <option value="0.6">60%</option>
+            <option value="0.75">75%</option>
+            <option value="0.85">85%</option>
+          </select>
+        </div>
+        <button id="tab-sessions" class="chip-btn" onclick="toggleDrawer('sessions')">Sessions (0)</button>
+        <button id="tab-tasks" class="chip-btn" onclick="toggleDrawer('tasks')">Tasks (0)</button>
+      </div>
+
+      <div id="models-error" class="err-line hidden"></div>
+      <div id="drawer-sessions" class="drawer hidden"></div>
+      <div id="drawer-tasks" class="drawer hidden"></div>
     </div>
 
-    <div id="models-error" class="err-line hidden"></div>
+    <!-- PANE 2: Context Mode -->
+    <div id="pane-ctx" class="pane hidden">
+      <div class="quick-row">
+        <div class="chip">
+          <span>Cutoff</span>
+          <select id="ctx-cutoff" onchange="saveCtxConfig()">
+            <option value="0">Off</option>
+            <option value="8192">8 KB</option>
+            <option value="16384">16 KB</option>
+            <option value="32768">32 KB</option>
+            <option value="65536">64 KB</option>
+          </select>
+        </div>
+        <div class="chip">
+          <span>AutoIdx</span>
+          <select id="ctx-autoidx" onchange="saveCtxConfig()">
+            <option value="0">Off</option>
+            <option value="2097152">2 MB</option>
+            <option value="5242880">5 MB</option>
+            <option value="10485760">10 MB</option>
+          </select>
+        </div>
+        <label class="chip" style="cursor:pointer;">
+          <input id="ctx-shell" type="checkbox" onchange="saveCtxConfig()" />
+          <span>Shell</span>
+        </label>
+        <button id="tab-ctx-sources" class="chip-btn" onclick="toggleCtxSources()">Sources (0)</button>
+      </div>
 
-    <!-- Collapsible Drawer (hidden by default for split-screen) -->
-    <div id="drawer-sessions" class="drawer hidden"></div>
-    <div id="drawer-tasks" class="drawer hidden"></div>
+      <div class="quick-row" id="ctx-exempt-row"></div>
+
+      <div id="drawer-ctx-sources" class="drawer hidden"></div>
+    </div>
   </div>
 
   <div id="toast" class="toast hidden"></div>
 
   <script>
-    let currentState = null;
+    let currentView = localStorage.getItem("agy_dash_view") || "tunnel";
+    let tunnelState = null;
+    let ctxState = null;
     let activeDrawer = null;
+    let ctxSourcesOpen = false;
+
+    const CAT_LABELS = {
+      images: "Img",
+      documents: "Doc",
+      media: "Media",
+      archives: "Zip",
+      models3d: "3D",
+      markdown: "MD",
+      data: "Data",
+    };
 
     async function apiFetch(route, options = {}) {
       const params = new URLSearchParams(window.location.search);
@@ -393,12 +462,88 @@
       return parts.slice(-1)[0] || ws;
     }
 
+    function fmtBytes(b) {
+      const n = Number(b || 0);
+      if (n < 1024) return n + "B";
+      if (n < 1048576) return (n / 1024).toFixed(1) + "KB";
+      return (n / 1048576).toFixed(1) + "MB";
+    }
+
+    function switchView(view) {
+      currentView = view === "ctx" ? "ctx" : "tunnel";
+      localStorage.setItem("agy_dash_view", currentView);
+      document.getElementById("pane-tunnel").classList.toggle("hidden", currentView !== "tunnel");
+      document.getElementById("pane-ctx").classList.toggle("hidden", currentView !== "ctx");
+      document.getElementById("view-tunnel").classList.toggle("active", currentView === "tunnel");
+      document.getElementById("view-ctx").classList.toggle("active", currentView === "ctx");
+      renderTopBar();
+    }
+
     function toggleDrawer(name) {
       activeDrawer = activeDrawer === name ? null : name;
       document.getElementById("drawer-sessions").classList.toggle("hidden", activeDrawer !== "sessions");
       document.getElementById("drawer-tasks").classList.toggle("hidden", activeDrawer !== "tasks");
       document.getElementById("tab-sessions").classList.toggle("active", activeDrawer === "sessions");
       document.getElementById("tab-tasks").classList.toggle("active", activeDrawer === "tasks");
+    }
+
+    function toggleCtxSources() {
+      ctxSourcesOpen = !ctxSourcesOpen;
+      document.getElementById("drawer-ctx-sources").classList.toggle("hidden", !ctxSourcesOpen);
+      document.getElementById("tab-ctx-sources").classList.toggle("active", ctxSourcesOpen);
+    }
+
+    function setMasterToggle(isActive) {
+      const btn = document.getElementById("master-toggle-btn");
+      const dot = document.getElementById("master-toggle-dot");
+      const label = document.getElementById("master-toggle-label");
+      if (isActive) {
+        btn.classList.remove("paused");
+        dot.classList.remove("paused");
+        label.textContent = "ACTIVE";
+      } else {
+        btn.classList.add("paused");
+        dot.classList.add("paused");
+        label.textContent = "PAUSED";
+      }
+    }
+
+    function renderTopBar() {
+      const statMain = document.getElementById("stat-main");
+      const cdEl = document.getElementById("stat-cd");
+
+      if (currentView === "tunnel") {
+        if (!tunnelState) return;
+        const cfg = tunnelState.config;
+        setMasterToggle(Boolean(cfg.enabled));
+        const runningCount = (tunnelState.recentTasks || []).filter(
+          (t) => t.status === "running_support" && t.pidAlive
+        ).length;
+        statMain.className = "meta-pill";
+        statMain.textContent =
+          runningCount > 0
+            ? `run ${runningCount}/${tunnelState.effectiveMaxSlots}`
+            : `${tunnelState.effectiveMaxSlots}/${cfg.maxSlots} slot`;
+
+        const cdKeys = Object.keys(tunnelState.activeCooldowns || {});
+        if (cdKeys.length > 0) {
+          cdEl.textContent = `429 (${cdKeys.length}) ×`;
+          cdEl.className = "meta-pill warn";
+        } else {
+          cdEl.className = "meta-pill hidden";
+        }
+      } else {
+        if (!ctxState) return;
+        const s = ctxState.settings;
+        const tel = ctxState.telemetry || {};
+        setMasterToggle(!s.paused);
+        cdEl.className = "meta-pill hidden";
+        statMain.className = tel.savedPct > 0 ? "meta-pill green" : "meta-pill";
+        statMain.textContent =
+          tel.savedPct > 0
+            ? `-${tel.savedPct}% · ${tel.totalSources || 0} src`
+            : `${tel.totalSources || 0} src · ${tel.totalChunks || 0} chk`;
+      }
     }
 
     function populateModelSelects(models, chain) {
@@ -418,40 +563,9 @@
       fallbackSel.value = chain[1] || "";
     }
 
-    function render(state) {
-      currentState = state;
+    function renderTunnel(state) {
+      tunnelState = state;
       const cfg = state.config;
-
-      const btn = document.getElementById("toggle-btn");
-      const dot = document.getElementById("toggle-dot");
-      const label = document.getElementById("toggle-label");
-      if (cfg.enabled) {
-        btn.classList.remove("paused");
-        dot.classList.remove("paused");
-        label.textContent = "ACTIVE";
-      } else {
-        btn.classList.add("paused");
-        dot.classList.add("paused");
-        label.textContent = "PAUSED";
-      }
-
-      const runningCount = (state.recentTasks || []).filter(
-        (t) => t.status === "running_support" && t.pidAlive
-      ).length;
-      document.getElementById("stat-slots").textContent =
-        runningCount > 0
-          ? `run ${runningCount}/${state.effectiveMaxSlots}`
-          : `${state.effectiveMaxSlots}/${cfg.maxSlots} slot`;
-
-      const cdKeys = Object.keys(state.activeCooldowns || {});
-      const cdEl = document.getElementById("stat-cd");
-      if (cdKeys.length > 0) {
-        cdEl.textContent = `429 (${cdKeys.length}) ×`;
-        cdEl.className = "meta-pill warn";
-      } else {
-        cdEl.className = "meta-pill hidden";
-      }
-
       populateModelSelects(state.availableModels, cfg.modelChain);
       document.getElementById("allow-fallback").checked = Boolean(cfg.allowPaidFallback);
       document.getElementById("max-slots").value = String(cfg.maxSlots);
@@ -465,85 +579,167 @@
         errEl.classList.add("hidden");
       }
 
-      // Sessions drawer
       const allSessions = [];
       for (const w of state.workspaceSessions || []) {
-        for (const s of w.sessions || []) {
-          allSessions.push({ workspace: w.workspace, ...s });
-        }
+        for (const s of w.sessions || []) allSessions.push({ workspace: w.workspace, ...s });
       }
       document.getElementById("tab-sessions").textContent = `Sessions (${allSessions.length})`;
-      const sessEl = document.getElementById("drawer-sessions");
-      if (allSessions.length === 0) {
-        sessEl.innerHTML = `<div class="empty">Chưa có sticky session.</div>`;
-      } else {
-        sessEl.innerHTML = allSessions
-          .map(
-            (s) => `
-          <div class="item">
-            <div class="item-main">
-              <div class="item-line">
-                <span class="pill p-indigo">${esc(s.slot || "s1")}</span>
-                <span>${esc(s.model)}</span>
-              </div>
-              <div class="item-sub">${esc(shortWs(s.workspace))}</div>
-            </div>
-            <button class="chip-btn rose" onclick="resetSession(${esc(JSON.stringify(s.workspace))}, ${esc(JSON.stringify(s.slot || "s1"))}, ${esc(JSON.stringify(s.model))})">Reset</button>
-          </div>`
-          )
-          .join("");
-      }
-
-      // Tasks drawer
-      const tasks = state.recentTasks || [];
-      document.getElementById("tab-tasks").textContent = `Tasks (${tasks.length})`;
-      const tasksEl = document.getElementById("drawer-tasks");
-      if (tasks.length === 0) {
-        tasksEl.innerHTML = `<div class="empty">Chưa có task nào.</div>`;
-      } else {
-        const pCls = (st) =>
-          st === "running_support" ? "p-sky" : st === "waiting_review" ? "p-amber" : st === "error" ? "p-rose" : "p-green";
-        tasksEl.innerHTML = tasks
-          .map((t) => {
-            const ctx = t.contextUsagePct !== null ? `${t.contextUsagePct}%` : "";
-            const meta = [shortWs(t.workspace), t.modelUsed, ctx, t.resolvedIsolation === "worktree" ? "wt" : ""].filter(Boolean).join(" · ");
-            return `
+      document.getElementById("drawer-sessions").innerHTML =
+        allSessions.length === 0
+          ? `<div class="empty">Chưa có sticky session.</div>`
+          : allSessions
+              .map(
+                (s) => `
               <div class="item">
                 <div class="item-main">
-                  <div class="item-line">
-                    <span class="pill ${pCls(t.status)}">${esc(t.status)}</span>
-                    <span class="pill p-gray">${esc(t.slot)}</span>
-                    <span>${esc(t.title)}</span>
-                  </div>
-                  <div class="item-sub">${esc(meta)}</div>
+                  <div class="item-line"><span class="pill p-indigo">${esc(s.slot || "s1")}</span><span>${esc(s.model)}</span></div>
+                  <div class="item-sub">${esc(shortWs(s.workspace))}</div>
                 </div>
-              </div>`;
+                <button class="chip-btn rose" onclick="resetSession(${esc(JSON.stringify(s.workspace))}, ${esc(JSON.stringify(s.slot || "s1"))}, ${esc(JSON.stringify(s.model))})">Reset</button>
+              </div>`
+              )
+              .join("");
+
+      const tasks = state.recentTasks || [];
+      document.getElementById("tab-tasks").textContent = `Tasks (${tasks.length})`;
+      const pCls = (st) =>
+        st === "running_support" ? "p-sky" : st === "waiting_review" ? "p-amber" : st === "error" ? "p-rose" : "p-green";
+      document.getElementById("drawer-tasks").innerHTML =
+        tasks.length === 0
+          ? `<div class="empty">Chưa có task nào.</div>`
+          : tasks
+              .map((t) => {
+                const ctx = t.contextUsagePct !== null ? `${t.contextUsagePct}%` : "";
+                const meta = [shortWs(t.workspace), t.modelUsed, ctx, t.resolvedIsolation === "worktree" ? "wt" : ""].filter(Boolean).join(" · ");
+                return `
+                  <div class="item">
+                    <div class="item-main">
+                      <div class="item-line"><span class="pill ${pCls(t.status)}">${esc(t.status)}</span><span class="pill p-gray">${esc(t.slot)}</span><span>${esc(t.title)}</span></div>
+                      <div class="item-sub">${esc(meta)}</div>
+                    </div>
+                  </div>`;
+              })
+              .join("");
+
+      renderTopBar();
+    }
+
+    function renderCtx(state) {
+      ctxState = state;
+      const s = state.settings;
+      const tel = state.telemetry || {};
+
+      const cutoffSel = document.getElementById("ctx-cutoff");
+      if (![...cutoffSel.options].some((o) => Number(o.value) === s.cutoffBytes)) {
+        const opt = document.createElement("option");
+        opt.value = String(s.cutoffBytes);
+        opt.textContent = fmtBytes(s.cutoffBytes);
+        cutoffSel.appendChild(opt);
+      }
+      cutoffSel.value = String(s.cutoffBytes);
+
+      const autoSel = document.getElementById("ctx-autoidx");
+      if (![...autoSel.options].some((o) => Number(o.value) === s.maxAutoIndexBytes)) {
+        const opt = document.createElement("option");
+        opt.value = String(s.maxAutoIndexBytes);
+        opt.textContent = fmtBytes(s.maxAutoIndexBytes);
+        autoSel.appendChild(opt);
+      }
+      autoSel.value = String(s.maxAutoIndexBytes);
+
+      document.getElementById("ctx-shell").checked = Boolean(s.overwriteShell);
+
+      const exemptSet = new Set(s.exemptCategories || []);
+      document.getElementById("ctx-exempt-row").innerHTML =
+        `<span style="font-size:10.5px;color:var(--dim);flex-shrink:0;">Skip:</span>` +
+        (state.categories || Object.keys(CAT_LABELS))
+          .map((cat) => {
+            const on = exemptSet.has(cat);
+            return `<button class="chip-btn ${on ? "on" : ""}" onclick="toggleCtxCategory('${esc(cat)}')">${esc(CAT_LABELS[cat] || cat)}</button>`;
           })
           .join("");
-      }
+
+      const sources = tel.recentSources || [];
+      document.getElementById("tab-ctx-sources").textContent = `Sources (${tel.totalSources || sources.length})`;
+      document.getElementById("drawer-ctx-sources").innerHTML =
+        sources.length === 0
+          ? `<div class="empty">Chưa có source nào được index.</div>`
+          : sources
+              .map(
+                (src) => `
+              <div class="item">
+                <div class="item-main">
+                  <div class="item-line"><span class="pill p-gray">${esc(src.kind || "file")}</span><span>${esc(src.label)}</span></div>
+                  <div class="item-sub">${fmtBytes(src.bytes_total)} · ${src.chunk_count || 0} chunks</div>
+                </div>
+              </div>`
+              )
+              .join("");
+
+      renderTopBar();
     }
 
     async function loadAll(spin = false) {
       const icon = document.getElementById("refresh-icon");
       if (spin) icon.classList.add("spinning");
       try {
-        const res = await apiFetch("./api/state");
-        if (res.ok) render(await res.json());
+        const [r1, r2] = await Promise.all([
+          apiFetch("./api/state"),
+          apiFetch("./api/ctx/state"),
+        ]);
+        if (r1.ok) renderTunnel(await r1.json());
+        if (r2.ok) renderCtx(await r2.json());
       } finally {
         if (spin) setTimeout(() => icon.classList.remove("spinning"), 300);
       }
     }
 
-    async function toggleTunnel() {
-      if (!currentState) return;
-      const nextEnabled = !currentState.config.enabled;
-      const res = await apiFetch("./api/toggle", {
-        method: "POST",
-        body: JSON.stringify({ enabled: nextEnabled }),
-      });
-      if (res.ok) {
-        showToast(nextEnabled ? "ACTIVE" : "PAUSED");
-        await loadAll();
+    async function toggleCurrentTab() {
+      if (currentView === "tunnel") {
+        if (!tunnelState) return;
+        const nextEnabled = !tunnelState.config.enabled;
+        const res = await apiFetch("./api/toggle", {
+          method: "POST",
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
+        if (res.ok) {
+          showToast(nextEnabled ? "Tunnel: ACTIVE" : "Tunnel: PAUSED");
+          await loadAll();
+        }
+      } else {
+        if (!ctxState) return;
+        const nextPaused = !ctxState.settings.paused;
+        const res = await apiFetch("./api/ctx/toggle", {
+          method: "POST",
+          body: JSON.stringify({ paused: nextPaused }),
+        });
+        if (res.ok) {
+          showToast(nextPaused ? "Context-Mode: PAUSED" : "Context-Mode: ACTIVE");
+          await loadAll();
+        }
+      }
+    }
+
+    async function handleRefresh() {
+      if (currentView === "tunnel") {
+        const icon = document.getElementById("refresh-icon");
+        icon.classList.add("spinning");
+        try {
+          const res = await apiFetch("./api/models", {
+            method: "POST",
+            body: JSON.stringify({ refresh: true }),
+          });
+          if (res.ok) {
+            const d = await res.json();
+            showToast(`${(d.models || []).length} OpenCode models`);
+          }
+          await loadAll();
+        } finally {
+          setTimeout(() => icon.classList.remove("spinning"), 300);
+        }
+      } else {
+        await loadAll(true);
+        showToast("Context-Mode refreshed");
       }
     }
 
@@ -570,21 +766,28 @@
       }
     }
 
-    async function refreshModels() {
-      const icon = document.getElementById("refresh-icon");
-      icon.classList.add("spinning");
-      try {
-        const res = await apiFetch("./api/models", {
-          method: "POST",
-          body: JSON.stringify({ refresh: true }),
-        });
-        if (res.ok) {
-          const d = await res.json();
-          showToast(`${(d.models || []).length} models loaded`);
-          await loadAll();
-        }
-      } finally {
-        setTimeout(() => icon.classList.remove("spinning"), 300);
+    async function saveCtxConfig() {
+      const cutoffBytes = Number(document.getElementById("ctx-cutoff").value);
+      const maxAutoIndexBytes = Number(document.getElementById("ctx-autoidx").value);
+      const overwriteShell = document.getElementById("ctx-shell").checked;
+      const res = await apiFetch("./api/ctx/config", {
+        method: "POST",
+        body: JSON.stringify({ cutoffBytes, maxAutoIndexBytes, overwriteShell }),
+      });
+      if (res.ok) {
+        showToast("Context-Mode saved");
+        await loadAll();
+      }
+    }
+
+    async function toggleCtxCategory(cat) {
+      const res = await apiFetch("./api/ctx/config", {
+        method: "POST",
+        body: JSON.stringify({ toggleCategory: cat }),
+      });
+      if (res.ok) {
+        showToast(`Toggled ${CAT_LABELS[cat] || cat}`);
+        await loadAll();
       }
     }
 
@@ -610,6 +813,7 @@
       }
     }
 
+    switchView(currentView);
     loadAll();
     setInterval(() => loadAll(false), 6000);
   </script>
