@@ -1,0 +1,23 @@
+{
+  "mcp-tunnel": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "\"/home/khanhduy102/.local/bin/node\" ./hooks/tunnel-gate.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/home/khanhduy102/.local/bin/node\" ./hooks/tunnel-gate.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

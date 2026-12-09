@@ -10,7 +10,9 @@ description: >-
 
 # DeepSeek Tunnel Workflow (Neon Lead ⇄ DeepSeek Support)
 
-Use `mcp-tunnel` to offload **well-scoped light-to-medium** coding, test writing, and localized analysis to DeepSeek (`opencode/deepseek-v4.1-flash-free` with automatic fallback to `deepseek/deepseek-flash` on quota/rate-limit) while keeping Neon in charge of architecture, task triage/decomposition, complex debugging, verification, and final approval.
+Use `mcp-tunnel` (MCP server `mcp-tunnel_hub` — eager tools `tunnel_create_task`, `tunnel_append_md`, `tunnel_send_ok`, `tunnel_manage_tasks`) to offload **well-scoped light-to-medium** coding, test writing, SQL/VBA/UI/scripts, and localized analysis to OpenCode (default `opencode/deepseek-v4.1-flash-free` with automatic fallback to `deepseek/deepseek-flash` on quota/rate-limit) while keeping Neon in charge of architecture, task triage/decomposition, complex debugging, verification, and final approval.
+
+> **Enforcement Hook (`v1.4.0`)**: When `mcp-tunnel` is `ACTIVE` on the Dashboard, a `PreToolUse` hook soft-blocks the first direct `write_file` (≥ 50 lines) or `edit_file` (≥ 60 lines) on code files so bulk code is routed here by default. If a file genuinely qualifies for one of the 6 Never-Delegate exceptions, state the exception in 1 line and retry — attempt #2 is allowed automatically.
 
 ## Step 0: Mandatory Pre-Flight Evaluation & Scope Gate
 **NEVER send a task blindly to `mcp-tunnel`.** For multi-step/multi-module tasks, activate **`tunnel-planner`** first to decompose into atomic slices and choose the model/slot route. For single bounded tasks, verify the **4 Gates** (`Bulk`, `Decided`, `Verifiable`, `Contained` ≤ 3 files):

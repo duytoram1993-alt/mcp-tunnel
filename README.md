@@ -1,6 +1,6 @@
 # mcp-tunnel
 
-**Antigravity Plugin & MCP Server (`v1.3.0`)** kết nối **Antigravity (`agy` — Gemini Neon, vai trò Lead Architect/Reviewer)** với **OpenCode (DeepSeek / các model trên OpenCode, vai trò Support Worker)** qua giao thức **Structured Append-Only Markdown** ngay trong workspace dự án — đi kèm **Dashboard điều khiển trực tiếp 2 tab (`Tunnel` + `Context Mode`)** tối ưu cho cả Desktop Sidecar và Mobile Split-Screen.
+**Antigravity Plugin & MCP Server (`v1.4.0`)** kết nối **Antigravity (`agy` — Gemini Neon, vai trò Lead Architect/Reviewer)** với **OpenCode (DeepSeek / các model trên OpenCode, vai trò Support Worker)** qua giao thức **Structured Append-Only Markdown** ngay trong workspace dự án — đi kèm **Eager Tools + Lifecycle Enforcement Hooks (`SessionStart` / `PreToolUse`)** và **Dashboard điều khiển trực tiếp 2 tab (`Tunnel` + `Context Mode`)** tối ưu cho cả Desktop Sidecar và Mobile Split-Screen.
 
 ---
 
@@ -33,15 +33,14 @@ agy (Neon - Lead) ──► [tunnel-planner: 4-Gate Triage & Atomic Slicing]
 
 ## Tính năng nổi bật
 
-### 1. Pre-Flight Triage & 4-Gate Delegation (`v1.3.0`)
-Đóng gói sẵn bộ **2 Skills + 1 Rule** trong `plugin/`:
-- **`tunnel-planner`**: Phân tách yêu cầu nhiều file/nhiều bước thành các **Atomic Slices** và chấm điểm theo **4 cổng** trước khi giao việc:
-  - **Bulk** (`≥ ~40` dòng code mới/test/refactor)
-  - **Decided** (đã chốt rõ spec, interface, đường dẫn file)
-  - **Verifiable** (có lệnh build/test/typecheck kiểm chứng được)
-  - **Contained** (phạm vi gọn 1–3 file độc lập)
-- **`deepseek-tunnel`**: Quy trình giao tiếp ngắn gọn bằng tiếng Anh (`English-only handoff`), kiểm chứng **2 tầng (Spec Compliance + Real Diff/Test)** trước khi chốt.
-- **`AGENTS.md` Rule**: Tự động áp dụng chính sách tối ưu token và fallback về Neon xử lý trực tiếp ngay khi `mcp-tunnel` đang ở trạng thái **PAUSED**.
+### 1. Mandatory Default-Delegate, Eager Tools & Enforcement Hooks (`v1.4.0`)
+Đóng gói sẵn bộ **4 Eager Tools + 1 Lifecycle Hook + 2 Skills + 1 Rule** trong `plugin/`:
+- **4 Eager MCP Tools**: `tunnel_create_task`, `tunnel_append_md`, `tunnel_send_ok`, `tunnel_manage_tasks` được cấu hình `"eager": true` trong `plugin/mcp_config.json` để hiện thẳng thành native tools (không cần đọc schema vòng vèo).
+- **Lifecycle Hooks ([plugin/hooks.json](./plugin/hooks.json) + [plugin/hooks/tunnel-gate.mjs](./plugin/hooks/tunnel-gate.mjs))**:
+  - `SessionStart`: Tiêm 1 dòng trạng thái live (`ACTIVE/PAUSED`, Primary/Fallback model, slot) vào đầu phiên.
+  - `PreToolUse` (`write_file|edit_file`): Khi Dashboard đang **`ACTIVE`**, chặn mềm **1 lần** nếu Neon định tự viết file code/SQL/VBA/UI/script dài **≥ 50 dòng** (hoặc sửa **≥ 60 dòng**) để nhắc giao qua `mcp-tunnel`. Tự động cho qua với tài liệu/config (`.md`, `.json`, `.yaml`, artifacts, `.tunnel/*`), khi Dashboard **`PAUSED`**, hoặc khi Neon gọi lại lần 2 cho ngoại lệ hợp lệ (chống kẹt vòng lặp).
+- **`AGENTS.md` Rule (Default-Delegate + 6 Never-Delegate Exceptions)**: Mặc định bắt buộc giao bulk code ≥ ~40 dòng cho OpenCode; chỉ giữ ở Neon khi thuộc 1 trong 6 ngoại lệ (debug sâu chưa rõ nguyên nhân gốc, thiết kế/yêu cầu còn mơ hồ, auth/security/billing, thao tác hạ tầng/Git phá hủy, sửa nhỏ `< ~40` dòng, hoặc Dashboard `PAUSED`/OpenCode lỗi).
+- **`tunnel-planner` & `deepseek-tunnel`**: Chia yêu cầu nhiều file thành **Atomic Slices** theo 4 cổng (`Bulk`, `Decided`, `Verifiable`, `Contained`), trao đổi tiếng Anh ngắn gọn và review 2 tầng (Spec + Diff/Test thật).
 
 ### 2. Dashboard điều khiển kép (`Tunnel` + `Context Mode`)
 Chạy được ở cả 2 chế độ từ cùng 1 server ([plugin/sidecars/dashboard/server.mjs](./plugin/sidecars/dashboard/server.mjs)):
@@ -100,11 +99,13 @@ mcp-tunnel/
 │   ├── lock.ts                           # File lock chống race condition
 │   ├── types.ts                          # Shared TypeScript types
 │   └── test/tunnel.test.ts               # Bộ unit/integration tests (21 test cases)
-├── plugin/                               # Antigravity Plugin trọn gói (v1.3.0)
+├── plugin/                               # Antigravity Plugin trọn gói (v1.4.0)
 │   ├── plugin.json                       # Manifest plugin
-│   ├── mcp_config.json                   # Cấu hình MCP server `hub`
+│   ├── mcp_config.json                   # Cấu hình MCP server `hub` (4 eager tools)
+│   ├── hooks.json                        # Lifecycle hooks (SessionStart + PreToolUse)
+│   ├── hooks/tunnel-gate.mjs             # Soft-gate chống Neon tự gõ bulk code khi ACTIVE
 │   ├── assets/icon.svg                   # Icon plugin & favicon dashboard
-│   ├── rules/AGENTS.md                   # Delegation Policy (Pre-Flight Triage & 4-Gate)
+│   ├── rules/AGENTS.md                   # Mandatory Default-Delegate Policy + 6 ngoại lệ
 │   ├── skills/
 │   │   ├── tunnel-planner/SKILL.md       # Skill chia Atomic Slices & chọn routing tier
 │   │   └── deepseek-tunnel/SKILL.md      # Skill giao việc & review 2 tầng qua mcp-tunnel

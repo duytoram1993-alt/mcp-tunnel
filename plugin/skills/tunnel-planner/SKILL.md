@@ -20,12 +20,13 @@ Before routing any slice to OpenCode via `mcp-tunnel`, verify all 4 gates:
 3. **Verifiable**: Has a concrete checkable command (`npm test`, `tsc --noEmit`, targeted test file, or exact diff assertions).
 4. **Contained**: Scoped to **1–3 files** (or 1 isolated module) with clear boundaries so the worker finishes fast without sprawling exploration.
 
-### Never-Delegate List (Keep on Neon)
-- Unknown-root-cause / multi-layer debugging or race conditions
-- Architecture design, API contract design, or ambiguous requirements
-- Security-critical code (auth, credentials, permissions, payment/billing logic)
-- Destructive git / deployment / infra operations
-- Trivial changes under ~40 lines where handoff overhead exceeds direct work
+### Never-Delegate List (Keep on Neon — 6 Exceptions)
+1. Unknown-root-cause / multi-layer debugging or race conditions
+2. Architecture design, API contract design, or ambiguous requirements
+3. Security-critical code (auth, credentials, permissions, payment/billing logic)
+4. Destructive git / deployment / infra operations
+5. Trivial changes under ~40 lines (or pure docs/configs) where handoff overhead exceeds direct work
+6. Dashboard is `PAUSED`, MCP server is unavailable, or OpenCode timed out / returned inaccurate output on this slice
 
 ## 2. Model Routing Rubric (3 Tiers)
 

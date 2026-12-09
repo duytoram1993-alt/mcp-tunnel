@@ -12,6 +12,20 @@
         "PATH": "/home/khanhduy102/.opencode/bin:/home/khanhduy102/.local/bin:/usr/local/bin:/usr/bin:/bin",
         "TUNNEL_GLOBAL_DIR": "/home/khanhduy102/.mcp-tunnel",
         "TUNNEL_ROLE": "neon"
+      },
+      "tools": {
+        "tunnel_create_task": {
+          "eager": true
+        },
+        "tunnel_append_md": {
+          "eager": true
+        },
+        "tunnel_send_ok": {
+          "eager": true
+        },
+        "tunnel_manage_tasks": {
+          "eager": true
+        }
       }
     }
   }
