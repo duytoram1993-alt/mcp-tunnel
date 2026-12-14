@@ -125,14 +125,14 @@ mcp-tunnel/
 
 ## Bộ 6 MCP Tools
 
-| Tool | Bên gọi | Chức năng |
-| :--- | :--- | :--- |
-| `tunnel_create_task` | Neon | Tạo `<workspace>/.tunnel/<task_id>.md` với YAML frontmatter + Round 1 (chịu kiểm soát Pause Guard) |
-| `tunnel_append_md` | Cả 2 bên | Ghi nối an toàn (có file lock) với mốc `<!-- TUNNEL:TURN ... -->` |
-| `tunnel_send_ok` | Cả 2 bên | Neon: kích hoạt `opencode run` ngầm; Worker: báo hoàn thành lượt cho Neon |
-| `tunnel_wait_reply` | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** + session/context telemetry |
-| `tunnel_read_task` | Cả 2 bên | Đọc phần mới kể từ lần đọc trước (`only_new=true`) hoặc toàn bộ file |
-| `tunnel_manage_tasks` | Cả 2 bên | `list`, `status`, `close`, `compact`, `session_status`, `reset_session`, `apply_slot`, `discard_slot`, `quota_status`, `clear_cooldown` |
+| Tool | Tải trên `agy` | Bên gọi | Chức năng |
+| :--- | :---: | :--- | :--- |
+| `tunnel_create_task` | **Eager** | Neon | Tạo `<workspace>/.tunnel/<task_id>.md` với YAML frontmatter + Round 1 (chịu kiểm soát Pause Guard) |
+| `tunnel_append_md` | **Eager** | Cả 2 bên | Ghi nối an toàn (có file lock) với mốc `<!-- TUNNEL:TURN ... -->` |
+| `tunnel_send_ok` | **Eager** | Cả 2 bên | Neon: kích hoạt `opencode run` ngầm; Worker: báo hoàn thành lượt cho Neon |
+| `tunnel_manage_tasks` | **Eager** | Cả 2 bên | `list`, `status`, `close`, `compact`, `session_status`, `reset_session`, `apply_slot`, `discard_slot`, `quota_status`, `clear_cooldown` |
+| `tunnel_wait_reply` | Lazy | Neon | Đợi `ok` (khung 45s tránh MCP timeout), trả về **chỉ phần delta mới** + session/context telemetry (thường dùng CLI `--wait` thay thế) |
+| `tunnel_read_task` | Lazy | Cả 2 bên | Đọc phần mới kể từ lần đọc trước (`only_new=true`) hoặc toàn bộ file |
 
 ---
 
@@ -166,13 +166,13 @@ npm test
 ```
 
 ### 2. Cài trên Antigravity (`agy` — dạng Plugin, khuyến nghị)
-1. Chỉnh đường dẫn tuyệt đối tới `dist/index.js` trong `plugin/mcp_config.json` nếu cần.
+1. Thay đường dẫn mẫu (`node`, `opencode`, `dist/index.js`) cho đúng máy của bạn trong `plugin/mcp_config.json`, `plugin/hooks.json`, `plugin/sidecars/dashboard/sidecar.json` và `plugin/skills/deepseek-tunnel/SKILL.md`.
 2. Copy thư mục `plugin/` vào thư mục plugin của Antigravity và kiểm tra tính hợp lệ:
    ```bash
    cp -r plugin ~/.gemini/config/plugins/mcp-tunnel
    agy plugin validate ~/.gemini/config/plugins/mcp-tunnel --strict
    ```
-3. Plugin tự kích hoạt đồng thời: MCP server `hub`, 2 Skills (`tunnel-planner`, `deepseek-tunnel`), Rule `AGENTS.md`, và Sidecar Dashboard.
+3. Plugin tự kích hoạt đồng thời: MCP server `hub` (4 eager tools), **1 Lifecycle Hook** (`SessionStart` + `PreToolUse`), **2 Skills** (`tunnel-planner`, `deepseek-tunnel`), **Rule** `AGENTS.md`, và **Sidecar Dashboard**.
 4. Có thể bật/tắt nhanh plugin qua `agy plugin disable mcp-tunnel` / `agy plugin enable mcp-tunnel`.
 
 *(Nếu muốn cài thủ công rời từng thành phần không dùng plugin, có thể tham khảo `plugin/mcp_config.json`, `templates/agy-skill/SKILL.md` và `templates/agy-rule/GEMINI.md`.)*
@@ -244,3 +244,5 @@ Xem hướng dẫn tự cài đặt đầy đủ cho OpenCode tại **[INSTALL_O
 | `TUNNEL_GLOBAL_DIR` | `~/.mcp-tunnel` | Thư mục lưu `config.json`, `index.json`, `quota-state.json` |
 | `HOST` / `PORT` | `127.0.0.1` / `8766` | Địa chỉ lắng nghe của Dashboard khi chạy chế độ standalone |
 | `CONTEXT_MODE_AGY_SETTINGS` | `~/.context-mode/agy-settings.json` | Đường dẫn file cấu hình của Context Mode cho tab `Ctx` trên Dashboard |
+| `TUNNEL_HOOK_WRITE_THRESHOLD` | `50` | Ngưỡng số dòng `write_file` kích hoạt chặn mềm 1 lần của hook `PreToolUse` (có thể ghi đè qua `hookWriteThreshold` trong `config.json`) |
+| `TUNNEL_HOOK_EDIT_THRESHOLD` | `60` | Ngưỡng số dòng `edit_file` kích hoạt chặn mềm 1 lần của hook `PreToolUse` (có thể ghi đè qua `hookEditThreshold` trong `config.json`) |
