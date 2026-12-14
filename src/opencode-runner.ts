@@ -192,7 +192,7 @@ export function buildDeepseekPrompt(
       `Markdown handoff file: ${task.mdPath}`,
       ...modeLines,
       noteLine,
-      `Reminder: \`tunnel_read_task\` -> implement and verify -> \`tunnel_append_md\` with the 4 sections (### Summary, ### Changed Files, ### Verification, ### Review Notes) in concise English -> \`tunnel_send_ok\` with a one-line summary.`,
+      `Reminder: \`tunnel_read_task\` -> implement and verify -> \`tunnel_append_md\` with the 4 sections (### Summary, ### Changed Files, ### Verification, ### Review Notes — must include "- Skipped: ..." and "- Risks: ..." bullets, or "none") in concise English -> \`tunnel_send_ok\` with a one-line summary.`,
       `Batch edits per file (prefer 1-3 larger edits or full-file write over many tiny single-line edits) to stay fast.`,
       `Do not modify earlier rounds in the .md file; append your own section only.`,
     ]
@@ -213,7 +213,7 @@ export function buildDeepseekPrompt(
     `   - ### Summary`,
     `   - ### Changed Files`,
     `   - ### Verification`,
-    `   - ### Review Notes`,
+    `   - ### Review Notes (MUST include concise "- Skipped: <untested/out-of-scope items, or none>" and "- Risks: <edge cases, regressions, or follow-ups, or none>" bullets)`,
     `4. After appending, you MUST call MCP tool \`tunnel_send_ok\` with task_id="${task.taskId}", workspace="${task.workspace}", summary="<one-line summary>" so Neon can review.`,
     `Write all Markdown reports and \`summary\` values strictly in concise English.`,
     `Do not modify earlier rounds in the .md file; append your own section only.`,

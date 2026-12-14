@@ -40,7 +40,7 @@ agy (Neon - Lead) ──► [tunnel-planner: 4-Gate Triage & Atomic Slicing]
   - `SessionStart`: Tiêm 1 dòng trạng thái live (`ACTIVE/PAUSED`, Primary/Fallback model, slot) vào đầu phiên.
   - `PreToolUse` (`write_file|edit_file`): Khi Dashboard đang **`ACTIVE`**, chặn mềm **1 lần** nếu Neon định tự viết file code/SQL/VBA/UI/script dài **≥ 50 dòng** (hoặc sửa **≥ 60 dòng**) để nhắc giao qua `mcp-tunnel`. Tự động cho qua với tài liệu/config (`.md`, `.json`, `.yaml`, artifacts, `.tunnel/*`), khi Dashboard **`PAUSED`**, hoặc khi Neon gọi lại lần 2 cho ngoại lệ hợp lệ (chống kẹt vòng lặp).
 - **`AGENTS.md` Rule (Default-Delegate + 6 Never-Delegate Exceptions)**: Mặc định bắt buộc giao bulk code ≥ ~40 dòng cho OpenCode; chỉ giữ ở Neon khi thuộc 1 trong 6 ngoại lệ (debug sâu chưa rõ nguyên nhân gốc, thiết kế/yêu cầu còn mơ hồ, auth/security/billing, thao tác hạ tầng/Git phá hủy, sửa nhỏ `< ~40` dòng, hoặc Dashboard `PAUSED`/OpenCode lỗi).
-- **`tunnel-planner` & `deepseek-tunnel`**: Chia yêu cầu nhiều file thành **Atomic Slices** theo 4 cổng (`Bulk`, `Decided`, `Verifiable`, `Contained`), trao đổi tiếng Anh ngắn gọn và review 2 tầng (Spec + Diff/Test thật).
+- **`tunnel-planner` & `deepseek-tunnel`**: Chia yêu cầu nhiều file thành **Atomic Slices** theo 4 cổng (`Bulk`, `Decided`, `Verifiable`, `Contained`), trao đổi tiếng Anh ngắn gọn, bắt buộc báo cáo **`Skipped`** & **`Risks`** trong mục `### Review Notes` của file bàn giao, và review 2 tầng (Spec + Diff/Test thật).
 
 ### 2. Dashboard điều khiển kép (`Tunnel` + `Context Mode`)
 Chạy được ở cả 2 chế độ từ cùng 1 server ([plugin/sidecars/dashboard/server.mjs](./plugin/sidecars/dashboard/server.mjs)):
@@ -193,8 +193,19 @@ Mặc định service lắng nghe cục bộ tại **`http://127.0.0.1:8766`** (
 
 > Nếu muốn service luôn sống kể cả khi đã thoát SSH, bật linger: `sudo loginctl enable-linger $USER`.
 
-### 4. Cài phía OpenCode (`role: deepseek`)
-Xem hướng dẫn đầy đủ tại **[INSTALL_OPENCODE.md](./INSTALL_OPENCODE.md)**.
+### 4. Cài phía OpenCode (`role: deepseek`) & Plugin bắt buộc `ponytail`
+> [!IMPORTANT]
+> **Bắt buộc cài plugin [`@dietrichgebert/ponytail`](https://github.com/DietrichGebert/ponytail) trên OpenCode** để worker (DeepSeek) tự động giữ kỷ luật code tối giản và luôn xuất đầy đủ mục **`Skipped`** (phần chưa test/ngoài phạm vi) và **`Risks`** (rủi ro biên/regression tiềm ẩn) đưa thẳng vào mục `### Review Notes` của file bàn giao `.tunnel/<task_id>.md`.
+
+Thêm vào `~/.config/opencode/opencode.json`:
+```json
+{
+  "plugins": [
+    "@dietrichgebert/ponytail"
+  ]
+}
+```
+Xem hướng dẫn tự cài đặt đầy đủ cho OpenCode tại **[INSTALL_OPENCODE.md](./INSTALL_OPENCODE.md)**.
 
 ---
 

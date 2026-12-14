@@ -7,6 +7,7 @@ Tài liệu này được viết để **DeepSeek (trên OpenCode)** có thể t
 ## Yêu cầu trước khi cài
 - Node.js >= 20 (`node -v`)
 - OpenCode CLI (`opencode --version`)
+- **Bắt buộc cài plugin OpenCode [`@dietrichgebert/ponytail`](https://github.com/DietrichGebert/ponytail)** trong `~/.config/opencode/opencode.json` để có đầy đủ báo cáo **`Skipped`** và **`Risks`** chất lượng cao trong mục `### Review Notes` của file bàn giao.
 - Đã clone repo `mcp-tunnel` về máy (hoặc dùng thư mục repo hiện có).
 
 ---
@@ -61,6 +62,17 @@ Chạy lệnh sau để đăng ký `mcp-tunnel` ở vai trò **`deepseek`**:
 
 > **Lưu ý nếu đã từng đăng ký `mcp-tunnel` trước đó**: Kiểm tra file cấu hình global của OpenCode (thường tại `~/.config/opencode/opencode.json`) và cập nhật mục `mcp.mcp-tunnel` nếu cần trỏ đúng `"$REPO_DIR/dist/index.js"`.
 
+### Bước 3b: Cài plugin bắt buộc `@dietrichgebert/ponytail` trên OpenCode
+Để DeepSeek/OpenCode giữ kỷ luật tối giản và luôn ghi rõ mục **`Skipped`** & **`Risks`** vào file bàn giao `.tunnel/<task_id>.md`, **bắt buộc** khai báo plugin [`@dietrichgebert/ponytail`](https://github.com/DietrichGebert/ponytail) trong `~/.config/opencode/opencode.json`:
+
+```json
+{
+  "plugins": [
+    "@dietrichgebert/ponytail"
+  ]
+}
+```
+
 ### Bước 4: Xác minh kết nối MCP trên OpenCode
 ```bash
 "$OPENCODE_BIN" mcp list
@@ -98,7 +110,8 @@ Khi Neon (`agy`) gọi bạn xử lý một task (qua `opencode run`), hãy luô
    ### Verification
    - `<test/build command>`: PASS / FAIL (brief summary)
    ### Review Notes
-   - (Edge cases, risks, or "None")
+   - Skipped: <untested/out-of-scope items, or "none">
+   - Risks: <edge cases, regressions, or follow-ups, or "none">
    ```
 4. **Báo hoàn thành cho Neon**:
    Bắt buộc gọi `tunnel_send_ok(task_id="<id>", workspace="<ws>", summary="<one-line English summary>")`.

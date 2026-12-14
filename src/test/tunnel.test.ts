@@ -127,6 +127,8 @@ test("buildDeepseekPrompt is English-only and requires concise English reports",
   assert.match(prompt, /### Changed Files/);
   assert.match(prompt, /### Verification/);
   assert.match(prompt, /### Review Notes/);
+  assert.match(prompt, /Skipped:/);
+  assert.match(prompt, /Risks:/);
   assert.match(prompt, /strictly in concise English/i);
   assert.match(prompt, /Additional note from Neon: Focus on tests/);
   assert.doesNotMatch(
@@ -140,6 +142,8 @@ test("buildDeepseekPrompt is English-only and requires concise English reports",
   assert.match(warm, /tunnel_read_task/);
   assert.match(warm, /tunnel_append_md/);
   assert.match(warm, /tunnel_send_ok/);
+  assert.match(warm, /Skipped:/);
+  assert.match(warm, /Risks:/);
   assert.doesNotMatch(warm, /MANDATORY procedure/);
 });
 

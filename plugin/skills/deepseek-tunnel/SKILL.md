@@ -93,7 +93,7 @@ Then **autonomously decide** whether there is independent work Neon can do right
 When the background `--wait` notification arrives, inspect the returned JSON (`delta_markdown`, `slot`, `resolved_isolation`, `worktree_changed_files`, `model_used`, `fallback_reason`, `session_id`, `session_reused`, `context_tokens`, `context_usage_pct`, `compaction_triggered`).
 
 **Iron Law**: A worker's "done" summary is NEVER sufficient evidence on its own. Always run a **2-Stage Review**:
-1. **Stage 1 — Spec Compliance**: Check `git diff` / changed files against every acceptance criterion and constraint (no missing items, no out-of-scope edits).
+1. **Stage 1 — Spec Compliance**: Check `git diff` / changed files against every acceptance criterion and constraint (no missing items, no out-of-scope edits), and read `### Review Notes` (`Skipped:` and `Risks:`) so any unverified/mock-only areas or out-of-scope regressions are explicitly checked or queued as follow-up slices.
 2. **Stage 2 — Code Quality & Fresh Verification**: Inspect edge cases/type safety, and confirm fresh passing build/test output (for `s2` worktree tasks, run `apply_slot` first, then run the full test suite on the main workspace to verify integration).
 
 - **If timed out or inaccurate**: do NOT retry the same broad brief — split into smaller slices or finish the tricky part directly on Neon.
