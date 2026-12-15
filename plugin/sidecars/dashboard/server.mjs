@@ -699,6 +699,7 @@ function buildMonitor(data = {}) {
       activeCount,
       status: activeCount > 0 ? "running" : "idle",
       model,
+      isFallback: Boolean(primaryModel && model && model !== primaryModel),
       sessionId,
       contextTokens,
       contextLimit: config.contextLimit || 200000,
@@ -739,6 +740,7 @@ function buildMonitor(data = {}) {
         activeCount: 0,
         status: "idle",
         model: fallbackModel,
+        isFallback: true,
         sessionId,
         contextTokens,
         contextLimit: config.contextLimit || 200000,
@@ -751,10 +753,22 @@ function buildMonitor(data = {}) {
   }
 
   const runningConvs = conversations.filter((c) => c.status === "running").length;
+  const primaryCdFields = cooldownFields(primaryModel);
 
   return {
     ok: true,
     serverTime: new Date().toISOString(),
+    primaryModel,
+    fallbackModel,
+    allowPaidFallback: Boolean(config.allowPaidFallback),
+    primaryCooldown: primaryCooldown
+      ? {
+          model: primaryModel,
+          reason: primaryCooldown.reason || "rate_limit",
+          until: primaryCdFields.cooldownUntil,
+          minLeft: primaryCdFields.cooldownMinLeft,
+        }
+      : null,
     conversations,
     selectedConversationId,
     agy: {

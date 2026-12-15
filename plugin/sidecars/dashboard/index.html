@@ -247,6 +247,29 @@
     .empty-cell { color: var(--dim) !important; text-align: center !important; }
     .empty { color: var(--dim); font-size: 10.5px; padding: 2px 0; }
 
+    /* Fallback warning banner & badge */
+    .fb-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: rgba(226, 182, 89, 0.11); border: 1px solid rgba(226, 182, 89, 0.42);
+      border-radius: 10px; padding: 6px 9px; font-size: 10.5px; color: var(--amber);
+    }
+    .fb-banner-txt { min-width: 0; line-height: 1.3; }
+    .fb-banner-txt b { color: #fef3c7; }
+    .fb-btn {
+      flex-shrink: 0; padding: 3px 8px; border-radius: 7px; font-size: 10px; font-weight: 700;
+      border: 1px solid rgba(226, 182, 89, 0.5); background: rgba(226, 182, 89, 0.18);
+      color: #fde68a; cursor: pointer;
+    }
+    .fb-btn:active { transform: scale(0.96); }
+    .fb-pill {
+      font-size: 9px; font-weight: 800; letter-spacing: 0.04em;
+      padding: 1px 5px; border-radius: 5px;
+      color: var(--amber); background: rgba(226, 182, 89, 0.16);
+      border: 1px solid rgba(226, 182, 89, 0.42); flex-shrink: 0;
+    }
+    .card.is-fallback { border-color: rgba(226, 182, 89, 0.35); }
+    .model-tag.fb { color: var(--amber); border-color: rgba(226, 182, 89, 0.38); }
+
     /* Context Mode view */
     .ctx-top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
     .ctx-ring-wrap { display: inline-flex; align-items: center; gap: 8px; }
@@ -411,6 +434,9 @@
         <div id="agy-body" class="agy-body"></div>
         <div id="agy-detail" class="detail-grid detail-drawer hidden"></div>
       </section>
+
+      <!-- Fallback / 429 cooldown alert banner -->
+      <div id="fallback-banner" class="fb-banner hidden"></div>
 
       <!-- Cards 4+: OpenCode slots -->
       <div id="slots"></div>
@@ -774,6 +800,23 @@
     const terminalIcon = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5" /><path d="M12 17h7" /></svg>`;
 
     function renderSlots(mon) {
+      const fbBanner = document.getElementById("fallback-banner");
+      const pcd = mon && mon.primaryCooldown;
+      if (fbBanner) {
+        if (pcd && Number(pcd.minLeft) > 0) {
+          const fbShort = shortModel(mon.fallbackModel || "");
+          const modeTxt = mon.allowPaidFallback
+            ? `đang dùng fallback <b>${esc(fbShort || "paid")}</b>`
+            : `<b>Paid Fallback đang TẮT</b>`;
+          fbBanner.innerHTML =
+            `<div class="fb-banner-txt">⚠ Primary <b>${esc(shortModel(pcd.model))}</b> cooldown 429 (còn <b>${Math.ceil(pcd.minLeft)}m</b>) · ${modeTxt}</div>` +
+            `<button class="fb-btn" onclick="clearCooldown('${esc(pcd.model)}')">Xoá 429</button>`;
+          fbBanner.classList.remove("hidden");
+        } else {
+          fbBanner.classList.add("hidden");
+        }
+      }
+
       const slots = mon.slots || [];
       const host = document.getElementById("slots");
       host.innerHTML = slots
@@ -845,14 +888,18 @@
                <span>Ctx</span><b>${fmtCompact(slot.contextTokens)} / ${fmtCompact(slot.contextLimit)}</b>`
             : `<span>Task</span><b>—</b><span>Session</span><b title="${esc(slot.sessionId || "")}">${esc(slot.sessionId ? String(slot.sessionId).slice(0, 14) : "—")}</b>`;
 
+          const isFb = Boolean(slot.isFallback && slot.id !== "fallback");
+          const fbPill = isFb ? `<span class="fb-pill" title="Đang chạy model fallback thay cho Primary">FALLBACK</span>` : "";
+
           return `
-            <section class="card" data-slot-card="${esc(id)}">
+            <section class="card ${isFb ? "is-fallback" : ""}" data-slot-card="${esc(id)}">
               <div class="card-head">
                 <div class="title-group">
                   <span class="card-title">${esc(slot.index)}. ${esc(slot.label)}</span>
                   <span class="term-ico">${terminalIcon}</span>
                   <span class="count-badge ${active ? "on" : ""}">[${esc(slot.activeCount || 0)}]</span>
-                  <span class="model-tag" title="${esc(slot.model || "")}">${esc(shortModel(slot.model))}</span>
+                  ${fbPill}
+                  <span class="model-tag ${isFb ? "fb" : ""}" title="${esc(slot.model || "")}">${esc(shortModel(slot.model))}</span>
                 </div>
                 <div class="head-actions">
                   <span class="slot-status ${statusCls}">${esc(statusText)}</span>

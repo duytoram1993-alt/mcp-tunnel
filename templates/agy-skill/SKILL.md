@@ -95,6 +95,7 @@ When the background `--wait` notification arrives, inspect the returned JSON (`d
 **Iron Law**: A worker's "done" summary is NEVER sufficient evidence on its own. Always run a **2-Stage Review**:
 1. **Stage 1 — Spec Compliance**: Check `git diff` / changed files against every acceptance criterion and constraint (no missing items, no out-of-scope edits), and read `### Review Notes` (`Skipped:` and `Risks:`) so any unverified/mock-only areas or out-of-scope regressions are explicitly checked or queued as follow-up slices.
 2. **Stage 2 — Code Quality & Fresh Verification**: Inspect edge cases/type safety, and confirm fresh passing build/test output (for `s2` worktree tasks, run `apply_slot` first, then run the full test suite on the main workspace to verify integration).
+3. **Mandatory Fallback Alert to User**: Whenever `fallback_reason` is non-empty (or `model_used` fell back from the free primary model), ALWAYS include a clear 1-line warning in your visible reply to the user stating the fallback `model_used` and the cooldown reason/expiry (so the user never gets surprised by paid fallback usage).
 
 - **If timed out or inaccurate**: do NOT retry the same broad brief — split into smaller slices or finish the tricky part directly on Neon.
 - **If small revisions needed**:
