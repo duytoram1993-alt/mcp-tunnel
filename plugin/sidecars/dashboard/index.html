@@ -3,399 +3,481 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0c0d14" />
+  <meta name="theme-color" content="#08090b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>AGY Dashboard</title>
+  <title>MCP Tunnel · Monitor</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <script src="/preload.js"></script>
   <style>
     :root {
-      --bg: #0c0d14;
-      --panel: #131522;
-      --input: #191d30;
-      --row: #16192a;
-      --border: rgba(255, 255, 255, 0.09);
-      --border-hi: rgba(255, 255, 255, 0.16);
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --dim: #64748b;
-      --green: #34d399;
-      --green-bg: rgba(16, 185, 129, 0.16);
-      --green-bd: rgba(16, 185, 129, 0.45);
-      --amber: #fbbf24;
-      --amber-bg: rgba(245, 158, 11, 0.16);
-      --amber-bd: rgba(245, 158, 11, 0.45);
-      --rose: #fb7185;
-      --rose-bg: rgba(244, 63, 94, 0.18);
-      --rose-bd: rgba(244, 63, 94, 0.42);
-      --indigo: #818cf8;
-      --indigo-bg: rgba(99, 102, 241, 0.22);
-      --sky: #38bdf8;
-      --sky-bg: rgba(14, 165, 233, 0.18);
+      --bg: #08090b;
+      --card: #111215;
+      --surface: #17181d;
+      --border: #1e2026;
+      --border-hi: #2a2d36;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --dim: #6b7280;
+      --green: #86b86b;
+      --green-bg: rgba(134, 184, 107, 0.16);
+      --amber: #e2b659;
+      --amber-bg: rgba(226, 182, 89, 0.14);
+      --red: #e06c75;
+      --red-bg: rgba(224, 108, 117, 0.14);
+      --tab-active: #56799b;
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; font-variant-numeric: tabular-nums; }
+    html, body { margin: 0; padding: 0; background: var(--bg); }
     body {
-      margin: 0;
-      padding: 6px;
-      background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 13px;
-      line-height: 1.3;
-    }
-    .wrap {
-      max-width: 720px;
-      margin: 0 auto;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 8px 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
+      font-size: 12px;
+      line-height: 1.35;
     }
     .hidden { display: none !important; }
+    .wrap {
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .view { display: flex; flex-direction: column; gap: 8px; }
 
-    /* Top Bar with [Tunnel | Ctx] switcher */
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
+    /* Header */
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 1px; }
+    .topbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .brand { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
+    .view-pill {
+      display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 999px;
     }
-    .topbar-left {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
+    .view-pill button {
+      border: none; background: transparent; color: var(--muted); cursor: pointer;
+      font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
     }
+    .view-pill button.active { background: var(--tab-active); color: #fff; }
     .topbar-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
-
-    .seg {
-      display: inline-flex;
-      background: var(--input);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 2px;
-      gap: 2px;
-      flex-shrink: 0;
-    }
-    .seg-btn {
-      padding: 4px 8px;
-      border-radius: 7px;
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .seg-btn.active {
-      background: var(--indigo-bg);
-      color: #e0e7ff;
-    }
-
-    .btn-toggle {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 5px 10px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.03em;
-      cursor: pointer;
-      border: 1px solid var(--green-bd);
-      background: var(--green-bg);
-      color: var(--green);
-      flex-shrink: 0;
-    }
-    .btn-toggle:active { transform: scale(0.96); }
-    .btn-toggle.paused {
-      border-color: var(--amber-bd);
-      background: var(--amber-bg);
-      color: var(--amber);
-    }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: pulse 1.6s infinite; }
-    .dot.paused { background: var(--amber); animation: none; }
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-
-    .meta-pill {
-      font-size: 10.5px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      padding: 2px 6px;
-      border-radius: 6px;
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--muted);
-      white-space: nowrap;
-    }
-    .meta-pill.green { background: var(--green-bg); color: #6ee7b7; }
-    .meta-pill.warn { background: var(--rose-bg); color: #fecdd3; border: 1px solid var(--rose-bd); cursor: pointer; }
-
-    .btn-icon {
-      width: 28px; height: 28px; border-radius: 8px;
-      border: 1px solid var(--border); background: rgba(255, 255, 255, 0.05);
-      color: var(--text); cursor: pointer;
+    .icon-btn {
+      width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--muted); cursor: pointer;
       display: inline-flex; align-items: center; justify-content: center;
+      text-decoration: none; padding: 0; position: relative;
     }
-    .btn-icon:active { background: rgba(255, 255, 255, 0.14); }
+    .icon-btn:active { background: var(--border-hi); color: var(--text); }
+    .icon-btn.active { border-color: rgba(134, 184, 107, 0.45); color: var(--green); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; }
+    .dot.amber { background: var(--amber); }
+    .dot.pulse { animation: pulse 1.5s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
     .spinning { animation: spin 0.7s linear infinite; }
     @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
-    .pane { display: flex; flex-direction: column; gap: 7px; }
-
-    /* Compact inline model pickers */
-    .model-row {
-      display: grid;
-      grid-template-columns: 32px minmax(0, 1fr);
-      align-items: center;
-      gap: 6px;
+    /* Cards */
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 9px;
     }
-    .tag {
-      font-size: 10px;
-      font-weight: 700;
-      text-align: center;
-      padding: 5px 0;
-      border-radius: 7px;
-      background: var(--indigo-bg);
-      color: #c7d2fe;
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+    .card-title {
+      font-size: 11px; font-weight: 800; letter-spacing: 0.055em; color: #d1d5db;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .head-actions { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .title-group { display: flex; align-items: center; gap: 5px; min-width: 0; flex-wrap: wrap; }
+    .link-btn {
+      border: none; background: transparent; color: var(--muted); cursor: pointer;
+      font: inherit; font-size: 10.5px; padding: 2px 0; display: inline-flex; align-items: center; gap: 4px;
+    }
+    .link-btn:hover { color: var(--text); }
+
+    /* Form controls */
+    .sel {
+      width: 100%; background: var(--surface); color: var(--text);
+      border: 1px solid var(--border-hi); border-radius: 9px; padding: 6px 8px;
+      font-size: 12px; outline: none; text-overflow: ellipsis;
+    }
+    .sel:focus { border-color: var(--tab-active); }
+    .sel option { background: #17181d; color: #f3f4f6; }
+    .conv-select { margin-top: 1px; }
+
+    /* Switches */
+    .switch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+    .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+    .switch-label { color: var(--text); white-space: nowrap; }
+    .switch {
+      width: 38px; height: 20px; border-radius: 999px; border: 1px solid var(--border-hi);
+      background: #262932; padding: 0; position: relative; cursor: pointer; flex-shrink: 0;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .switch .knob {
+      position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+      border-radius: 50%; background: #fff; transition: transform 0.15s ease;
+    }
+    .switch.on { background: var(--green); border-color: var(--green); }
+    .switch.on .knob { transform: translateX(18px); }
+    .switch.amber.on { background: var(--amber); border-color: var(--amber); }
+    .switch:disabled { opacity: 0.4; cursor: default; }
+    .ctl-status { font-size: 11px; font-weight: 800; white-space: nowrap; }
+    .ctl-status.on { color: var(--green); }
+    .ctl-status.off { color: var(--amber); }
+    .mini-btn {
+      width: 24px; height: 24px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--muted); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 12px; padding: 0; flex-shrink: 0;
+    }
+    .mini-btn:disabled { opacity: 0.35; cursor: default; }
+    .mini-btn.lock.red { color: var(--red); border-color: rgba(224, 108, 117, 0.45); background: var(--red-bg); }
+    .active-slot {
+      display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 700;
+      color: var(--muted); background: var(--surface); border: 1px solid var(--border);
+      border-radius: 7px; padding: 2px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .model-summary {
+      width: 100%; border: none; border-top: 1px solid var(--border); background: transparent;
+      color: var(--muted); padding: 8px 0 0; margin: 0; cursor: pointer; font: inherit;
+      font-size: 11px; text-align: left; display: flex; align-items: center; gap: 5px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .model-summary:hover { color: var(--text); }
+    .model-summary b { color: var(--text); font-weight: 700; }
+    .model-drawer {
+      display: flex; flex-direction: column; gap: 6px;
+      border-top: 1px dashed var(--border); padding-top: 8px;
+    }
+    .model-line { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 6px; }
+    .mk {
+      font-size: 10px; font-weight: 700; text-align: center; padding: 5px 0; border-radius: 6px;
+      background: var(--surface); color: var(--muted); border: 1px solid var(--border);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
-    .tag.fb { background: rgba(255, 255, 255, 0.07); color: var(--muted); }
-    select.model-sel {
-      width: 100%;
-      background: var(--input);
-      color: var(--text);
-      border: 1px solid var(--border-hi);
-      border-radius: 9px;
-      padding: 6px 8px;
-      font-size: 12px;
-      outline: none;
-      text-overflow: ellipsis;
+    .model-drawer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .tiny-btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+      border-radius: 7px; font-size: 10.5px; padding: 4px 7px; cursor: pointer; font: inherit; font-size: 10.5px;
     }
-    select.model-sel:focus { border-color: var(--indigo); }
+    .tiny-btn:hover { color: var(--text); border-color: var(--border-hi); }
+    .err-line { color: var(--amber); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-    /* Single-line quick switches & category chips */
-    .quick-row {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      flex-wrap: nowrap;
-      overflow-x: auto;
+    /* Status pills & badges */
+    .status-pill, .slot-status {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex-shrink: 0;
     }
+    .status-pill.running, .status-pill.green, .slot-status.green {
+      color: var(--green); background: var(--green-bg); border-color: rgba(134, 184, 107, 0.42);
+    }
+    .status-pill.amber, .slot-status.amber {
+      color: var(--amber); background: var(--amber-bg); border-color: rgba(226, 182, 89, 0.4);
+    }
+    .status-pill.dim, .slot-status.dim { color: var(--dim); background: var(--surface); border-color: var(--border); }
+    .count-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700;
+      padding: 1px 5px; border-radius: 5px; color: var(--dim); background: var(--surface);
+      border: 1px solid var(--border); flex-shrink: 0;
+    }
+    .count-badge.on { color: var(--green); background: var(--green-bg); border-color: rgba(134, 184, 107, 0.45); }
+    .model-tag {
+      font-size: 9.5px; color: var(--muted); background: var(--surface); border: 1px solid var(--border);
+      border-radius: 5px; padding: 1px 5px; max-width: 130px; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap;
+    }
+    .term-ico { color: var(--dim); display: inline-flex; flex-shrink: 0; }
+
+    /* Antigravity card */
+    .agy-icon { color: var(--green); display: inline-flex; }
+    .agy-body { display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr); gap: 10px; align-items: center; }
+    .vdiv { width: 1px; height: 100%; min-height: 34px; background: var(--border); }
+    .agy-col { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .col-label { font-size: 9.5px; font-weight: 700; letter-spacing: 0.05em; color: var(--dim); text-transform: uppercase; }
+    .metric-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+    .metric { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+    .metric-txt { display: flex; flex-direction: column; line-height: 1.15; }
+    .metric-txt b { font-size: 11px; font-weight: 800; color: var(--text); }
+    .metric-txt span { font-size: 9px; color: var(--dim); }
+    .ring { display: block; flex-shrink: 0; }
+    .ctx-inline { font-size: 10px; color: var(--muted); display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+    .ctx-inline b { color: var(--text); font-weight: 800; }
+    .detail-grid {
+      display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px;
+      border-top: 1px solid var(--border); padding-top: 8px; font-size: 10.5px; color: var(--dim);
+    }
+    .detail-grid b {
+      color: var(--text); font-weight: 600; text-align: right; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap;
+    }
+
+    /* OpenCode slot cards */
+    #slots { display: flex; flex-direction: column; gap: 8px; }
+    .slot-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: center; }
+    .bar-item { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .bar-label { font-size: 10px; color: var(--muted); font-weight: 600; min-width: 30px; white-space: nowrap; }
+    .bar-track { flex: 1; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; min-width: 24px; }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+    .bar-val { font-size: 10px; color: var(--text); font-weight: 700; min-width: 34px; text-align: right; white-space: nowrap; }
+    .slot-detail { margin-top: 1px; }
+
+    /* Token card */
+    .scope-seg {
+      display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    }
+    .scope-btn {
+      border: none; background: transparent; color: var(--muted); cursor: pointer;
+      font-size: 10px; font-weight: 700; padding: 3px 6px; border-radius: 6px; white-space: nowrap;
+    }
+    .scope-btn.active { background: var(--tab-active); color: #fff; }
+    .token-body { overflow-x: auto; }
+    .tok-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .tok-table th {
+      font-size: 9.5px; font-weight: 700; color: var(--dim); text-align: right;
+      padding: 2px 2px 4px; white-space: nowrap;
+    }
+    .tok-table th:first-child, .tok-table td:first-child { text-align: left; width: 36%; }
+    .tok-table td {
+      font-size: 10.5px; color: var(--text); text-align: right; padding: 4px 2px;
+      border-top: 1px solid var(--border); white-space: nowrap;
+    }
+    .tok-table td.tok-model { overflow: hidden; text-overflow: ellipsis; color: #d1d5db; }
+    .tok-table tfoot td { font-weight: 800; border-top: 1px solid var(--border-hi); padding-top: 5px; }
+    .empty-cell { color: var(--dim) !important; text-align: center !important; }
+    .empty { color: var(--dim); font-size: 10.5px; padding: 2px 0; }
+
+    /* Context Mode view */
+    .ctx-top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .ctx-ring-wrap { display: inline-flex; align-items: center; gap: 8px; }
+    .ctx-ring-val { display: flex; flex-direction: column; line-height: 1.15; }
+    .ctx-ring-val b { font-size: 16px; font-weight: 800; }
+    .ctx-ring-val span { font-size: 9.5px; color: var(--dim); }
+    .ctx-stats { display: flex; align-items: center; gap: 16px; }
+    .ctx-stat { display: flex; flex-direction: column; line-height: 1.15; }
+    .ctx-stat b { font-size: 15px; font-weight: 800; }
+    .ctx-stat span { font-size: 9.5px; color: var(--dim); }
+    .ctx-controls { display: flex; align-items: flex-end; gap: 10px 14px; flex-wrap: wrap; }
+    .ctl-field { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); min-width: 96px; flex: 1; }
+    .ctl-field .sel { padding: 5px 6px; font-size: 11px; }
+    .skip-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .dim-label { font-size: 10px; color: var(--dim); }
+    .chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
     .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 4px 7px;
-      border-radius: 8px;
-      background: var(--input);
-      border: 1px solid var(--border);
-      font-size: 11px;
-      color: var(--text);
-      white-space: nowrap;
-      flex-shrink: 0;
+      font-size: 10px; font-weight: 600; padding: 3px 7px; border-radius: 7px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer;
     }
-    .chip input[type="checkbox"] { width: 14px; height: 14px; margin: 0; accent-color: #6366f1; }
-    .chip select {
-      background: transparent;
-      color: #fff;
-      border: none;
-      font-size: 11px;
-      font-weight: 600;
-      padding: 0 2px;
-      outline: none;
+    .chip.on { color: var(--green); background: var(--green-bg); border-color: rgba(134, 184, 107, 0.42); }
+    .sources-head { font-size: 10px; font-weight: 700; color: var(--dim); letter-spacing: 0.05em; text-transform: uppercase; border-top: 1px solid var(--border); padding-top: 8px; }
+    .sources-list { display: flex; flex-direction: column; gap: 5px; }
+    .source-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 7px;
     }
-    .chip select option { background: #131522; color: #f1f5f9; }
-    .chip-btn {
-      padding: 5px 8px;
-      border-radius: 8px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-      flex-shrink: 0;
+    .source-main { min-width: 0; flex: 1; }
+    .source-line { display: flex; align-items: center; gap: 5px; font-size: 10.5px; min-width: 0; }
+    .source-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .source-meta { font-size: 9.5px; color: var(--dim); margin-top: 1px; }
+    .kind-pill {
+      font-size: 9px; font-weight: 700; color: var(--muted); background: var(--card);
+      border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; flex-shrink: 0;
     }
-    .chip-btn.active { background: var(--indigo-bg); border-color: rgba(129, 140, 248, 0.45); color: #e0e7ff; }
-    .chip-btn.on { background: var(--green-bg); border-color: var(--green-bd); color: #6ee7b7; }
-    .chip-btn.rose { background: var(--rose-bg); border-color: var(--rose-bd); color: #fecdd3; }
 
-    /* Collapsible drawers */
-    .drawer {
-      border-top: 1px solid var(--border);
-      padding-top: 6px;
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      max-height: 160px;
-      overflow-y: auto;
-    }
-    .item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      background: var(--row);
-      border: 1px solid rgba(255, 255, 255, 0.05);
-      border-radius: 8px;
-      padding: 6px 8px;
-    }
-    .item-main { min-width: 0; flex: 1; }
-    .item-line {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      font-size: 11.5px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .item-sub {
-      font-size: 10.5px;
-      color: var(--dim);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      margin-top: 1px;
-    }
-    .pill {
-      padding: 1px 5px;
-      border-radius: 5px;
-      font-size: 9.5px;
-      font-weight: 700;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      flex-shrink: 0;
-    }
-    .p-indigo { background: var(--indigo-bg); color: #c7d2fe; }
-    .p-sky { background: var(--sky-bg); color: #7dd3fc; }
-    .p-amber { background: var(--amber-bg); color: #fde68a; }
-    .p-rose { background: var(--rose-bg); color: #fecdd3; }
-    .p-green { background: var(--green-bg); color: #6ee7b7; }
-    .p-gray { background: rgba(255, 255, 255, 0.08); color: #cbd5e1; }
-    .empty { color: var(--dim); font-size: 11.5px; padding: 2px 4px; }
-    .err-line { color: var(--amber); font-size: 11px; }
-
+    /* Toast */
     .toast {
-      position: fixed;
-      top: 8px;
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 5px 12px;
-      border-radius: 999px;
-      background: #4f46e5;
-      color: #fff;
-      font-size: 11.5px;
-      font-weight: 600;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-      z-index: 99;
-      white-space: nowrap;
+      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+      padding: 6px 12px; border-radius: 999px; background: var(--surface);
+      border: 1px solid var(--border-hi); color: var(--text); font-size: 11px; font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); z-index: 99; max-width: 90vw;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
     }
+
+    /* Compact mobile split-screen mode */
+    body.compact #token-body,
+    body.compact .detail-drawer { display: none !important; }
+    body.compact .wrap { gap: 6px; padding: 6px; }
+    body.compact .card { padding: 8px 10px; gap: 6px; border-radius: 12px; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <!-- Top Bar: Active Toggle + Status + [Tunnel | Ctx] Tab Switcher + Refresh -->
-    <div class="topbar">
+    <header class="topbar">
       <div class="topbar-left">
-        <button id="master-toggle-btn" class="btn-toggle" onclick="toggleCurrentTab()">
-          <span id="master-toggle-dot" class="dot"></span>
-          <span id="master-toggle-label">ACTIVE</span>
-        </button>
-        <span id="stat-main" class="meta-pill">—</span>
-        <span id="stat-cd" class="meta-pill hidden" onclick="clearCooldown()" title="Tap to clear 429 cooldown">429</span>
+        <span class="brand">MCP Tunnel</span>
+        <div class="view-pill" role="tablist">
+          <button id="tab-tunnel" class="active" onclick="switchView('tunnel')">Tunnel</button>
+          <button id="tab-ctx" onclick="switchView('ctx')">Ctx</button>
+        </div>
       </div>
       <div class="topbar-right">
-        <div class="seg" role="tablist">
-          <button id="view-tunnel" class="seg-btn active" onclick="switchView('tunnel')">Tunnel</button>
-          <button id="view-ctx" class="seg-btn" onclick="switchView('ctx')">Ctx</button>
-        </div>
-        <button class="btn-icon" onclick="handleRefresh()" title="Refresh">
+        <a class="icon-btn" href="https://github.com/duytoram1993-alt/mcp-tunnel" target="_blank" rel="noopener noreferrer" title="GitHub">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22" />
+          </svg>
+        </a>
+        <button id="btn-ctx-quick" class="icon-btn" onclick="toggleCtxQuick()" title="Context Mode">
+          <span id="ctx-quick-dot" class="dot amber"></span>
+        </button>
+        <button id="btn-compact" class="icon-btn" onclick="toggleCompact()" title="Compact / Full">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 3v5H3" /><path d="M3 8l6-6" /><path d="M16 21v-5h5" /><path d="M21 16l-6 6" />
+          </svg>
+        </button>
+        <button id="btn-refresh" class="icon-btn" onclick="handleRefresh()" title="Refresh">
           <svg id="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
             <path d="M21 3v5h-5" />
           </svg>
         </button>
       </div>
+    </header>
+
+    <!-- VIEW: Tunnel Monitor -->
+    <div id="view-tunnel" class="view">
+      <!-- Card 1: Selected conversation -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">HỘI THOẠI ĐANG CHỌN</div>
+          <span id="agy-status-pill" class="status-pill dim">Rảnh</span>
+        </div>
+        <select id="conv-select" class="sel conv-select" aria-label="Chọn hội thoại"></select>
+      </section>
+
+      <!-- Card 2: Controls -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">ĐIỀU KHIỂN</div>
+          <div class="head-actions">
+            <span id="active-slot-ind" class="active-slot" title="Active slot">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5" /><path d="M12 17h7" /></svg>
+              <span class="dot" id="active-slot-dot"></span>
+              <span id="active-slot-label">s1</span>
+            </span>
+            <button id="btn-gear" class="mini-btn" onclick="toggleModelDrawer()" title="Model picker">⚙</button>
+            <span id="control-status" class="ctl-status on">Bật</span>
+          </div>
+        </div>
+        <div class="switch-grid">
+          <div class="switch-row">
+            <span class="switch-label">Tunnel</span>
+            <button id="sw-tunnel" class="switch" role="switch" aria-checked="false" aria-label="Tunnel" onclick="toggleTunnel()"><span class="knob"></span></button>
+          </div>
+          <div class="switch-row">
+            <span class="switch-label">2 Slot</span>
+            <button id="sw-slots" class="switch" role="switch" aria-checked="false" aria-label="2 Slot" onclick="toggleSlots()"><span class="knob"></span></button>
+          </div>
+          <div class="switch-row">
+            <span class="switch-label">Paid Fallback</span>
+            <button id="sw-paid" class="switch amber" role="switch" aria-checked="false" aria-label="Paid Fallback" onclick="togglePaidFallback()"><span class="knob"></span></button>
+          </div>
+          <div class="switch-row">
+            <span class="switch-label">Context Mode</span>
+            <button id="sw-ctx" class="switch" role="switch" aria-checked="false" aria-label="Context Mode" onclick="toggleCtxMaster()"><span class="knob"></span></button>
+          </div>
+        </div>
+        <button id="model-summary" class="model-summary" onclick="toggleModelDrawer()" title="Cấu hình model"></button>
+        <div id="model-drawer" class="model-drawer hidden">
+          <div class="model-line">
+            <span class="mk">1°</span>
+            <select id="sel-primary" class="sel" aria-label="Primary model"></select>
+          </div>
+          <div class="model-line">
+            <span class="mk">2°</span>
+            <select id="sel-fallback" class="sel" aria-label="Fallback model"></select>
+          </div>
+          <div class="model-drawer-foot">
+            <button class="tiny-btn" onclick="refreshModels()">↻ Làm mới model</button>
+            <span id="models-err" class="err-line"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Card 3: Antigravity -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="agy-icon">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3 4 20" /><path d="M12 3 20 20" /><path d="M7.4 14.5h9.2" />
+              </svg>
+            </span>
+            ANTIGRAVITY
+          </div>
+          <button class="link-btn" onclick="toggleAgyExpand()" title="Chi tiết Antigravity">
+            <span id="agy-steps">0 bước</span>
+            <span id="agy-chev">▸</span>
+          </button>
+        </div>
+        <div id="agy-body" class="agy-body"></div>
+        <div id="agy-detail" class="detail-grid detail-drawer hidden"></div>
+      </section>
+
+      <!-- Cards 4+: OpenCode slots -->
+      <div id="slots"></div>
+
+      <!-- Bottom Card: TOKEN usage -->
+      <section class="card" id="card-token">
+        <div class="card-head">
+          <div class="card-title">TOKEN</div>
+          <div class="head-actions">
+            <div class="scope-seg" role="tablist">
+              <button class="scope-btn" data-scope="conversation" onclick="setTokenScope('conversation')">Hội thoại</button>
+              <button class="scope-btn" data-scope="opencode" onclick="setTokenScope('opencode')">OpenCode</button>
+              <button class="scope-btn" data-scope="all" onclick="setTokenScope('all')">Tất cả</button>
+            </div>
+            <button class="mini-btn" onclick="refreshTokens()" title="Refresh token">↺</button>
+          </div>
+        </div>
+        <div id="token-body" class="token-body"></div>
+      </section>
     </div>
 
-    <!-- PANE 1: MCP Tunnel -->
-    <div id="pane-tunnel" class="pane">
-      <div class="model-row">
-        <span class="tag" title="Primary Model">1st</span>
-        <select id="primary-model" class="model-sel" onchange="saveModelSettings()"></select>
-      </div>
-
-      <div class="model-row">
-        <span class="tag fb" title="Fallback Model on 429">2nd</span>
-        <select id="fallback-model" class="model-sel" onchange="saveModelSettings()"></select>
-      </div>
-
-      <div class="quick-row">
-        <label class="chip" style="cursor:pointer;">
-          <input id="allow-fallback" type="checkbox" onchange="saveModelSettings()" />
-          <span>FB</span>
-        </label>
-        <div class="chip">
-          <span>Slot</span>
-          <select id="max-slots" onchange="saveModelSettings()">
-            <option value="1">1</option>
-            <option value="2">2</option>
-          </select>
+    <!-- VIEW: Context Mode -->
+    <div id="view-ctx" class="view hidden">
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">CONTEXT MODE</div>
+          <div class="head-actions">
+            <span id="ctx-status-pill" class="status-pill dim">PAUSED</span>
+            <button id="sw-ctx-master" class="switch" role="switch" aria-checked="false" aria-label="Context Mode master" onclick="toggleCtxMaster()"><span class="knob"></span></button>
+          </div>
         </div>
-        <div class="chip">
-          <span>Cmp</span>
-          <select id="compact-threshold" onchange="saveModelSettings()">
-            <option value="0.6">60%</option>
-            <option value="0.75">75%</option>
-            <option value="0.85">85%</option>
-          </select>
+        <div class="ctx-top">
+          <div id="ctx-ring" class="ctx-ring-wrap"></div>
+          <div id="ctx-stats" class="ctx-stats"></div>
         </div>
-        <button id="tab-sessions" class="chip-btn" onclick="toggleDrawer('sessions')">Sessions (0)</button>
-        <button id="tab-tasks" class="chip-btn" onclick="toggleDrawer('tasks')">Tasks (0)</button>
-      </div>
-
-      <div id="models-error" class="err-line hidden"></div>
-      <div id="drawer-sessions" class="drawer hidden"></div>
-      <div id="drawer-tasks" class="drawer hidden"></div>
-    </div>
-
-    <!-- PANE 2: Context Mode -->
-    <div id="pane-ctx" class="pane hidden">
-      <div class="quick-row">
-        <div class="chip">
-          <span>Cutoff</span>
-          <select id="ctx-cutoff" onchange="saveCtxConfig()">
-            <option value="0">Off</option>
-            <option value="8192">8 KB</option>
-            <option value="16384">16 KB</option>
-            <option value="32768">32 KB</option>
-            <option value="65536">64 KB</option>
-          </select>
+        <div class="ctx-controls">
+          <label class="ctl-field">
+            <span>Cutoff</span>
+            <select id="ctx-cutoff" class="sel" onchange="saveCtxConfig()">
+              <option value="0">Off</option>
+              <option value="8192">8KB</option>
+              <option value="16384">16KB</option>
+              <option value="32768">32KB</option>
+              <option value="65536">64KB</option>
+            </select>
+          </label>
+          <label class="ctl-field">
+            <span>AutoIdx</span>
+            <select id="ctx-autoidx" class="sel" onchange="saveCtxConfig()">
+              <option value="0">Off</option>
+              <option value="2097152">2MB</option>
+              <option value="5242880">5MB</option>
+              <option value="10485760">10MB</option>
+            </select>
+          </label>
+          <div class="switch-row" style="flex:1; min-width:96px; padding-bottom:4px;">
+            <span class="switch-label">Shell</span>
+            <button id="sw-shell" class="switch" role="switch" aria-checked="false" aria-label="Shell overwrite" onclick="toggleCtxShell()"><span class="knob"></span></button>
+          </div>
         </div>
-        <div class="chip">
-          <span>AutoIdx</span>
-          <select id="ctx-autoidx" onchange="saveCtxConfig()">
-            <option value="0">Off</option>
-            <option value="2097152">2 MB</option>
-            <option value="5242880">5 MB</option>
-            <option value="10485760">10 MB</option>
-          </select>
+        <div class="skip-row">
+          <span class="dim-label">Skip:</span>
+          <div id="ctx-skip-row" class="chips"></div>
         </div>
-        <label class="chip" style="cursor:pointer;">
-          <input id="ctx-shell" type="checkbox" onchange="saveCtxConfig()" />
-          <span>Shell</span>
-        </label>
-        <button id="tab-ctx-sources" class="chip-btn" onclick="toggleCtxSources()">Sources (0)</button>
-      </div>
-
-      <div class="quick-row" id="ctx-exempt-row"></div>
-
-      <div id="drawer-ctx-sources" class="drawer hidden"></div>
+        <div class="sources-head">Sources</div>
+        <div id="ctx-sources" class="sources-list"></div>
+      </section>
     </div>
   </div>
 
@@ -403,10 +485,23 @@
 
   <script>
     let currentView = localStorage.getItem("agy_dash_view") || "tunnel";
-    let tunnelState = null;
-    let ctxState = null;
-    let activeDrawer = null;
-    let ctxSourcesOpen = false;
+    let compactMode = localStorage.getItem("agy_dash_compact") === "1";
+    let selectedConv = localStorage.getItem("agy_dash_conv") || "";
+    let tokenScope = localStorage.getItem("agy_dash_tok_scope") || "all";
+    if (!["conversation", "opencode", "all"].includes(tokenScope)) tokenScope = "all";
+
+    let lastMonitor = null;
+    let lastState = null;
+    let lastCtx = null;
+    let loading = false;
+    let monitorSeq = 0;
+    let convOptSig = "";
+    let modelOptSig = "";
+    let toastTimer = null;
+
+    const expandedSlots = new Set();
+    let modelDrawerOpen = false;
+    let agyExpanded = false;
 
     const CAT_LABELS = {
       images: "Img",
@@ -440,14 +535,6 @@
       return fetch(finalUrl, { ...options, headers, credentials: "same-origin" });
     }
 
-    function showToast(msg) {
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.classList.remove("hidden");
-      clearTimeout(window.__toastTimer);
-      window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 1800);
-    }
-
     function esc(s) {
       return String(s ?? "")
         .replace(/&/g, "&amp;")
@@ -456,10 +543,33 @@
         .replace(/"/g, "&quot;");
     }
 
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add("hidden"), 1800);
+    }
+
     function shortWs(ws) {
       if (!ws) return "";
-      const parts = ws.split("/").filter(Boolean);
-      return parts.slice(-1)[0] || ws;
+      const parts = String(ws).split("/").filter(Boolean);
+      return parts[parts.length - 1] || String(ws);
+    }
+
+    function shortModel(model) {
+      if (!model) return "—";
+      const str = String(model);
+      return str.split("/").pop() || str;
+    }
+
+    function fmtCompact(n) {
+      const v = Number(n || 0);
+      if (!Number.isFinite(v)) return "0";
+      if (Math.abs(v) >= 1e6) return (v / 1e6).toFixed(2) + "M";
+      if (Math.abs(v) >= 1e3) return (v / 1e3).toFixed(1) + "k";
+      return String(Math.round(v));
     }
 
     function fmtBytes(b) {
@@ -469,299 +579,602 @@
       return (n / 1048576).toFixed(1) + "MB";
     }
 
+    function parseDate(s) {
+      if (!s) return null;
+      const str = String(s).trim().replace(" ", "T").replace(/(\.\d{3})\d+/, "$1");
+      let d = new Date(str);
+      if (Number.isNaN(d.getTime())) d = new Date(String(s));
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+
+    function pad2(n) {
+      return String(n).padStart(2, "0");
+    }
+
+    function fmtTime(s) {
+      const d = parseDate(s);
+      if (!d) return "--:--";
+      return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    }
+
+    function fmtDateTime(s) {
+      const d = parseDate(s);
+      if (!d) return "—";
+      return pad2(d.getDate()) + "/" + pad2(d.getMonth() + 1) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    }
+
+    function clampPct(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 0;
+      return Math.max(0, Math.min(100, n));
+    }
+
+    function ringSvg(pct, color, size = 22) {
+      const p = clampPct(pct);
+      const r = 9;
+      const c = 2 * Math.PI * r;
+      const offset = c * (1 - p / 100);
+      return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">`
+        + `<circle cx="12" cy="12" r="${r}" fill="none" stroke="#1e2026" stroke-width="2.6" />`
+        + `<circle cx="12" cy="12" r="${r}" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round"`
+        + ` stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" transform="rotate(-90 12 12)" />`
+        + `</svg>`;
+    }
+
+    function ctxBarColor(pct) {
+      const p = Number(pct || 0);
+      if (p > 75) return "var(--red)";
+      if (p >= 60) return "var(--amber)";
+      return "var(--green)";
+    }
+
+    /* ---------- Header / views ---------- */
     function switchView(view) {
       currentView = view === "ctx" ? "ctx" : "tunnel";
       localStorage.setItem("agy_dash_view", currentView);
-      document.getElementById("pane-tunnel").classList.toggle("hidden", currentView !== "tunnel");
-      document.getElementById("pane-ctx").classList.toggle("hidden", currentView !== "ctx");
-      document.getElementById("view-tunnel").classList.toggle("active", currentView === "tunnel");
-      document.getElementById("view-ctx").classList.toggle("active", currentView === "ctx");
-      renderTopBar();
+      document.getElementById("view-tunnel").classList.toggle("hidden", currentView !== "tunnel");
+      document.getElementById("view-ctx").classList.toggle("hidden", currentView !== "ctx");
+      document.getElementById("tab-tunnel").classList.toggle("active", currentView === "tunnel");
+      document.getElementById("tab-ctx").classList.toggle("active", currentView === "ctx");
     }
 
-    function toggleDrawer(name) {
-      activeDrawer = activeDrawer === name ? null : name;
-      document.getElementById("drawer-sessions").classList.toggle("hidden", activeDrawer !== "sessions");
-      document.getElementById("drawer-tasks").classList.toggle("hidden", activeDrawer !== "tasks");
-      document.getElementById("tab-sessions").classList.toggle("active", activeDrawer === "sessions");
-      document.getElementById("tab-tasks").classList.toggle("active", activeDrawer === "tasks");
+    function toggleCtxQuick() {
+      switchView(currentView === "tunnel" ? "ctx" : "tunnel");
     }
 
-    function toggleCtxSources() {
-      ctxSourcesOpen = !ctxSourcesOpen;
-      document.getElementById("drawer-ctx-sources").classList.toggle("hidden", !ctxSourcesOpen);
-      document.getElementById("tab-ctx-sources").classList.toggle("active", ctxSourcesOpen);
+    function toggleCompact() {
+      compactMode = !compactMode;
+      localStorage.setItem("agy_dash_compact", compactMode ? "1" : "0");
+      applyCompact();
     }
 
-    function setMasterToggle(isActive) {
-      const btn = document.getElementById("master-toggle-btn");
-      const dot = document.getElementById("master-toggle-dot");
-      const label = document.getElementById("master-toggle-label");
-      if (isActive) {
-        btn.classList.remove("paused");
-        dot.classList.remove("paused");
-        label.textContent = "ACTIVE";
-      } else {
-        btn.classList.add("paused");
-        dot.classList.add("paused");
-        label.textContent = "PAUSED";
+    function applyCompact() {
+      document.body.classList.toggle("compact", compactMode);
+      const btn = document.getElementById("btn-compact");
+      if (btn) btn.classList.toggle("active", compactMode);
+    }
+
+    function updateCtxQuickDot() {
+      const dot = document.getElementById("ctx-quick-dot");
+      const btn = document.getElementById("btn-ctx-quick");
+      if (!dot) return;
+      const active = lastCtx ? !lastCtx.settings.paused : false;
+      dot.classList.toggle("amber", !active);
+      if (btn) btn.title = "Context Mode: " + (lastCtx ? (active ? "ACTIVE" : "PAUSED") : "loading");
+    }
+
+    /* ---------- Render: Monitor ---------- */
+    async function fetchMonitor() {
+      const seq = ++monitorSeq;
+      const conv = selectedConv;
+      const route = "./api/monitor" + (conv ? "?conversationId=" + encodeURIComponent(conv) : "");
+      try {
+        const res = await apiFetch(route);
+        if (!res.ok) return null;
+        const mon = await res.json();
+        if (seq !== monitorSeq) return null;
+        return mon;
+      } catch {
+        return null;
       }
     }
 
-    function renderTopBar() {
-      const statMain = document.getElementById("stat-main");
-      const cdEl = document.getElementById("stat-cd");
-
-      if (currentView === "tunnel") {
-        if (!tunnelState) return;
-        const cfg = tunnelState.config;
-        setMasterToggle(Boolean(cfg.enabled));
-        const runningCount = (tunnelState.recentTasks || []).filter(
-          (t) => t.status === "running_support" && t.pidAlive
-        ).length;
-        statMain.className = "meta-pill";
-        statMain.textContent =
-          runningCount > 0
-            ? `run ${runningCount}/${tunnelState.effectiveMaxSlots}`
-            : `${tunnelState.effectiveMaxSlots}/${cfg.maxSlots} slot`;
-
-        const cdKeys = Object.keys(tunnelState.activeCooldowns || {});
-        if (cdKeys.length > 0) {
-          cdEl.textContent = `429 (${cdKeys.length}) ×`;
-          cdEl.className = "meta-pill warn";
-        } else {
-          cdEl.className = "meta-pill hidden";
-        }
-      } else {
-        if (!ctxState) return;
-        const s = ctxState.settings;
-        const tel = ctxState.telemetry || {};
-        setMasterToggle(!s.paused);
-        cdEl.className = "meta-pill hidden";
-        statMain.className = tel.savedPct > 0 ? "meta-pill green" : "meta-pill";
-        statMain.textContent =
-          tel.savedPct > 0
-            ? `-${tel.savedPct}% · ${tel.totalSources || 0} src`
-            : `${tel.totalSources || 0} src · ${tel.totalChunks || 0} chk`;
+    function renderMonitor(mon) {
+      if (!mon) return;
+      lastMonitor = mon;
+      const convs = mon.conversations || [];
+      const sig = convs.map((c) => c.id + "|" + c.title + "|" + c.lastModified).join("~");
+      const selEl = document.getElementById("conv-select");
+      if (sig !== convOptSig) {
+        convOptSig = sig;
+        selEl.innerHTML = convs
+          .map((c) => `<option value="${esc(c.id)}">${esc(c.title)} · ${esc(fmtTime(c.lastModified))}</option>`)
+          .join("");
       }
+      if (mon.selectedConversationId) {
+        selectedConv = mon.selectedConversationId;
+        localStorage.setItem("agy_dash_conv", selectedConv);
+      }
+      if (selectedConv && [...selEl.options].some((o) => o.value === selectedConv)) {
+        selEl.value = selectedConv;
+      }
+
+      const pill = document.getElementById("agy-status-pill");
+      const agy = mon.agy || {};
+      if (agy.status === "running") {
+        pill.className = "status-pill running";
+        pill.innerHTML = `<span class="dot pulse"></span>Đang chạy`;
+      } else {
+        pill.className = "status-pill dim";
+        pill.textContent = "Rảnh";
+      }
+
+      renderAgy(mon);
+      renderSlots(mon);
+      renderTokens(mon);
     }
 
-    function populateModelSelects(models, chain) {
-      const primarySel = document.getElementById("primary-model");
-      const fallbackSel = document.getElementById("fallback-model");
-      const all = Array.from(new Set([...(models || []), ...(chain || [])]));
-      const labelOf = (m) => (/free/i.test(m) ? `${m} [FREE]` : m);
+    function renderAgy(mon) {
+      const agy = mon.agy || {};
+      const tel = (lastCtx && lastCtx.telemetry) || {};
+      document.getElementById("agy-steps").textContent = `${agy.stepCount || 0} bước`;
+      document.getElementById("agy-chev").textContent = agyExpanded ? "▾" : "▸";
 
-      primarySel.innerHTML = all
-        .map((m) => `<option value="${esc(m)}">${esc(labelOf(m))}</option>`)
+      const convPct = Number(agy.convCachePct || 0);
+      const allPct = Number(agy.allCachePct || 0);
+      const savedPct = Number(tel.savedPct || 0);
+      document.getElementById("agy-body").innerHTML = `
+        <div class="agy-col">
+          <div class="col-label">Cache</div>
+          <div class="metric-row">
+            <div class="metric">
+              ${ringSvg(convPct, "var(--green)")}
+              <div class="metric-txt"><b>${convPct}%</b><span>Phiên</span></div>
+            </div>
+            <div class="metric">
+              ${ringSvg(allPct, "var(--green)")}
+              <div class="metric-txt"><b>${allPct}%</b><span>Tổng</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="vdiv"></div>
+        <div class="agy-col">
+          <div class="col-label">Ctx Mode</div>
+          <div class="metric-row">
+            <div class="metric">
+              ${ringSvg(savedPct, savedPct > 0 ? "var(--green)" : "var(--dim)")}
+              <div class="metric-txt"><b>${savedPct}%</b><span>Nén</span></div>
+            </div>
+            <div class="ctx-inline"><b>${tel.totalSources || 0}</b> src · <b>${agy.convCalls || 0}</b> lần</div>
+          </div>
+        </div>`;
+
+      const detail = document.getElementById("agy-detail");
+      detail.classList.toggle("hidden", !agyExpanded);
+      detail.innerHTML = `
+        <span>Workspace</span><b title="${esc(agy.workspace || "")}">${esc(shortWs(agy.workspace) || "—")}</b>
+        <span>Vào</span><b>${fmtCompact(agy.convTokensIn)}</b>
+        <span>Cache</span><b>${fmtCompact(agy.convTokensCache)}</b>
+        <span>Ra</span><b>${fmtCompact(agy.convTokensOut)}</b>
+        <span>Hoạt động</span><b>${esc(fmtDateTime(agy.lastModified))}</b>`;
+    }
+
+    function toggleAgyExpand() {
+      agyExpanded = !agyExpanded;
+      if (lastMonitor) renderAgy(lastMonitor);
+    }
+
+    function lockIcon(locked) {
+      if (locked) {
+        return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>`;
+      }
+      return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.5-2" /></svg>`;
+    }
+
+    const terminalIcon = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5" /><path d="M12 17h7" /></svg>`;
+
+    function renderSlots(mon) {
+      const slots = mon.slots || [];
+      const host = document.getElementById("slots");
+      host.innerHTML = slots
+        .map((slot) => {
+          const id = slot.id;
+          const active = Number(slot.activeCount || 0) > 0;
+          const expanded = expandedSlots.has(id);
+          const cooldownMin = Number(slot.cooldownMinLeft || 0);
+          const disabled = slot.id === "s2" && slot.enabled === false;
+          const throttled = Boolean(slot.throttled);
+
+          let statusText = "idle";
+          let statusCls = "dim";
+          if (throttled || disabled) {
+            statusText = throttled ? "throttled" : "disabled";
+            statusCls = "dim";
+          } else if (slot.lastTask && slot.lastTask.status === "waiting_review") {
+            statusText = "waiting_review";
+            statusCls = "amber";
+          } else if (slot.lastTask && slot.lastTask.status === "error") {
+            statusText = "error";
+            statusCls = "amber";
+          } else if (active || slot.status === "running") {
+            statusText = slot.lastTask && slot.lastTask.status && slot.lastTask.status !== "running_support"
+              ? slot.lastTask.status
+              : "running";
+            statusCls = "green";
+          } else if (slot.lastTask && slot.lastTask.status) {
+            statusText = slot.lastTask.status;
+            statusCls = "dim";
+          }
+
+          const ctxPct = clampPct(slot.contextPct);
+          const ctxColor = ctxBarColor(ctxPct);
+          let rightBar;
+          if (cooldownMin > 0) {
+            const cdPct = clampPct((cooldownMin / 30) * 100);
+            rightBar = `
+              <div class="bar-item">
+                <span class="bar-label">429</span>
+                <div class="bar-track"><div class="bar-fill" style="width:${cdPct}%;background:var(--red)"></div></div>
+                <span class="bar-val">${Math.ceil(cooldownMin)}m</span>
+              </div>`;
+          } else {
+            const cachePct = slot.cachePct;
+            const hasCache = cachePct !== null && cachePct !== undefined;
+            const cacheW = hasCache ? clampPct(cachePct) : 0;
+            rightBar = `
+              <div class="bar-item">
+                <span class="bar-label">Cache</span>
+                <div class="bar-track"><div class="bar-fill" style="width:${cacheW}%;background:var(--green)"></div></div>
+                <span class="bar-val">${hasCache ? cachePct + "%" : "—"}</span>
+              </div>`;
+          }
+
+          const lt = slot.lastTask;
+          const workspace = (lt && lt.workspace) || (mon.agy && mon.agy.workspace) || "";
+          const resetDisabled = slot.sessionId ? "" : "disabled";
+          const lockBtn = cooldownMin > 0
+            ? `<button class="mini-btn lock red" data-act="clear-cooldown" data-slot="${esc(id)}" title="Xoá cooldown 429">${lockIcon(true)}</button>`
+            : `<button class="mini-btn lock" disabled title="Không có cooldown">${lockIcon(false)}</button>`;
+
+          const detailHtml = lt
+            ? `<span>Task</span><b title="${esc(lt.title || "")}">${esc(lt.title || lt.taskId || "—")}</b>
+               <span>Round</span><b>${esc(lt.round ?? "—")}</b>
+               <span>Status</span><b>${esc(lt.status ?? "—")}</b>
+               <span>Workspace</span><b title="${esc(lt.workspace || "")}">${esc(shortWs(lt.workspace) || "—")}</b>
+               <span>Session</span><b title="${esc(slot.sessionId || "")}">${esc(slot.sessionId ? String(slot.sessionId).slice(0, 14) : "—")}</b>
+               <span>Ctx</span><b>${fmtCompact(slot.contextTokens)} / ${fmtCompact(slot.contextLimit)}</b>`
+            : `<span>Task</span><b>—</b><span>Session</span><b title="${esc(slot.sessionId || "")}">${esc(slot.sessionId ? String(slot.sessionId).slice(0, 14) : "—")}</b>`;
+
+          return `
+            <section class="card" data-slot-card="${esc(id)}">
+              <div class="card-head">
+                <div class="title-group">
+                  <span class="card-title">${esc(slot.index)}. ${esc(slot.label)}</span>
+                  <span class="term-ico">${terminalIcon}</span>
+                  <span class="count-badge ${active ? "on" : ""}">[${esc(slot.activeCount || 0)}]</span>
+                  <span class="model-tag" title="${esc(slot.model || "")}">${esc(shortModel(slot.model))}</span>
+                </div>
+                <div class="head-actions">
+                  <span class="slot-status ${statusCls}">${esc(statusText)}</span>
+                  ${lockBtn}
+                  <button class="mini-btn" data-act="reset" data-slot="${esc(id)}" ${resetDisabled} title="Reset session">↺</button>
+                  <button class="mini-btn" data-act="expand" data-slot="${esc(id)}" title="Chi tiết slot">${expanded ? "▾" : "▸"}</button>
+                </div>
+              </div>
+              <div class="slot-bars">
+                <div class="bar-item">
+                  <span class="bar-label">Ctx</span>
+                  <div class="bar-track"><div class="bar-fill" style="width:${ctxPct}%;background:${ctxColor}"></div></div>
+                  <span class="bar-val">${ctxPct}%</span>
+                </div>
+                ${rightBar}
+              </div>
+              <div class="detail-grid slot-detail detail-drawer ${expanded ? "" : "hidden"}" data-slot-detail="${esc(id)}">
+                ${detailHtml}
+              </div>
+            </section>`;
+        })
         .join("");
-      fallbackSel.innerHTML =
-        `<option value="">None (Primary only)</option>` +
-        all.map((m) => `<option value="${esc(m)}">${esc(labelOf(m))}</option>`).join("");
+    }
 
+    function renderTokens(mon) {
+      document.querySelectorAll(".scope-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.scope === tokenScope);
+      });
+      const host = document.getElementById("token-body");
+      if (!mon) {
+        host.innerHTML = "";
+        return;
+      }
+      const block = (mon.tokens && mon.tokens[tokenScope]) || { rows: [], total: {} };
+      const rows = block.rows || [];
+      const total = block.total || {};
+      const bodyRows = rows.length === 0
+        ? `<tr><td colspan="6" class="empty-cell">Chưa có dữ liệu token.</td></tr>`
+        : rows.map((r) => `
+            <tr>
+              <td class="tok-model" title="${esc(r.model)} (${esc(r.source || "")})">${esc(r.model)}</td>
+              <td>${fmtCompact(r.input)}</td>
+              <td>${fmtCompact(r.cache)}</td>
+              <td>${fmtCompact(r.output)}</td>
+              <td>${fmtCompact(r.reasoning)}</td>
+              <td>${fmtCompact(r.calls)}</td>
+            </tr>`).join("");
+      host.innerHTML = `
+        <table class="tok-table">
+          <thead>
+            <tr><th>Model</th><th>Vào</th><th>Cache</th><th>Ra</th><th>Suy</th><th>Lần</th></tr>
+          </thead>
+          <tbody>${bodyRows}</tbody>
+          <tfoot>
+            <tr class="tok-total">
+              <td>Tổng</td>
+              <td>${fmtCompact(total.input)}</td>
+              <td>${fmtCompact(total.cache)}</td>
+              <td>${fmtCompact(total.output)}</td>
+              <td>${fmtCompact(total.reasoning)}</td>
+              <td>${fmtCompact(total.calls)}</td>
+            </tr>
+          </tfoot>
+        </table>`;
+    }
+
+    function setTokenScope(scope) {
+      if (!["conversation", "opencode", "all"].includes(scope)) return;
+      tokenScope = scope;
+      localStorage.setItem("agy_dash_tok_scope", tokenScope);
+      if (lastMonitor) renderTokens(lastMonitor);
+    }
+
+    /* ---------- Render: State / Controls ---------- */
+    function populateModelSelects(state) {
+      const cfg = state.config || {};
+      const chain = cfg.modelChain || [];
+      const primarySel = document.getElementById("sel-primary");
+      const fallbackSel = document.getElementById("sel-fallback");
+      const all = Array.from(new Set([...(state.availableModels || []), ...chain]));
+      const sig = all.join("|") + "::" + chain.join("|");
+      if (sig !== modelOptSig) {
+        modelOptSig = sig;
+        const labelOf = (m) => (/free/i.test(m) ? `${m} [FREE]` : m);
+        primarySel.innerHTML = all
+          .map((m) => `<option value="${esc(m)}">${esc(labelOf(m))}</option>`)
+          .join("");
+        fallbackSel.innerHTML = `<option value="">None (Primary only)</option>` +
+          all.map((m) => `<option value="${esc(m)}">${esc(labelOf(m))}</option>`).join("");
+      }
       primarySel.value = chain[0] || all[0] || "";
       fallbackSel.value = chain[1] || "";
     }
 
-    function renderTunnel(state) {
-      tunnelState = state;
-      const cfg = state.config;
-      populateModelSelects(state.availableModels, cfg.modelChain);
-      document.getElementById("allow-fallback").checked = Boolean(cfg.allowPaidFallback);
-      document.getElementById("max-slots").value = String(cfg.maxSlots);
-      document.getElementById("compact-threshold").value = String(cfg.compactThreshold);
+    function renderControls(state) {
+      if (!state) return;
+      lastState = state;
+      const cfg = state.config || {};
+      const setSwitch = (id, on) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle("on", Boolean(on));
+        el.setAttribute("aria-checked", on ? "true" : "false");
+      };
+      setSwitch("sw-tunnel", cfg.enabled);
+      setSwitch("sw-slots", cfg.maxSlots === 2);
+      setSwitch("sw-paid", cfg.allowPaidFallback);
+      setSwitch("sw-ctx", lastCtx ? !lastCtx.settings.paused : false);
 
-      const errEl = document.getElementById("models-error");
+      const ctlStatus = document.getElementById("control-status");
+      ctlStatus.textContent = cfg.enabled ? "Bật" : "Tắt";
+      ctlStatus.className = "ctl-status " + (cfg.enabled ? "on" : "off");
+
+      const activeSlot = ((lastMonitor && lastMonitor.slots) || []).find((s) => Number(s.activeCount) > 0);
+      const activeId = activeSlot ? activeSlot.id : "s1";
+      document.getElementById("active-slot-label").textContent = activeId;
+      const ind = document.getElementById("active-slot-ind");
+      ind.title = "Active slot: " + activeId;
+      const dot = document.getElementById("active-slot-dot");
+      dot.classList.toggle("amber", !activeSlot);
+
+      const chain = cfg.modelChain || [];
+      const summary = document.getElementById("model-summary");
+      summary.innerHTML = `<span>1° <b>${esc(shortModel(chain[0]))}</b></span> → <span>2° <b>${esc(shortModel(chain[1]))}</b></span>`;
+      summary.title = `${chain[0] || "—"} → ${chain[1] || "—"}`;
+
+      populateModelSelects(state);
+      document.getElementById("model-drawer").classList.toggle("hidden", !modelDrawerOpen);
+
+      const errEl = document.getElementById("models-err");
       if (state.modelsError) {
-        errEl.textContent = "Models warn: " + state.modelsError;
-        errEl.classList.remove("hidden");
+        errEl.textContent = "Models: " + state.modelsError;
       } else {
-        errEl.classList.add("hidden");
+        errEl.textContent = "";
       }
-
-      const allSessions = [];
-      for (const w of state.workspaceSessions || []) {
-        for (const s of w.sessions || []) allSessions.push({ workspace: w.workspace, ...s });
-      }
-      document.getElementById("tab-sessions").textContent = `Sessions (${allSessions.length})`;
-      document.getElementById("drawer-sessions").innerHTML =
-        allSessions.length === 0
-          ? `<div class="empty">Chưa có sticky session.</div>`
-          : allSessions
-              .map(
-                (s) => `
-              <div class="item">
-                <div class="item-main">
-                  <div class="item-line"><span class="pill p-indigo">${esc(s.slot || "s1")}</span><span>${esc(s.model)}</span></div>
-                  <div class="item-sub">${esc(shortWs(s.workspace))}</div>
-                </div>
-                <button class="chip-btn rose" onclick="resetSession(${esc(JSON.stringify(s.workspace))}, ${esc(JSON.stringify(s.slot || "s1"))}, ${esc(JSON.stringify(s.model))})">Reset</button>
-              </div>`
-              )
-              .join("");
-
-      const tasks = state.recentTasks || [];
-      document.getElementById("tab-tasks").textContent = `Tasks (${tasks.length})`;
-      const pCls = (st) =>
-        st === "running_support" ? "p-sky" : st === "waiting_review" ? "p-amber" : st === "error" ? "p-rose" : "p-green";
-      document.getElementById("drawer-tasks").innerHTML =
-        tasks.length === 0
-          ? `<div class="empty">Chưa có task nào.</div>`
-          : tasks
-              .map((t) => {
-                const ctx = t.contextUsagePct !== null ? `${t.contextUsagePct}%` : "";
-                const meta = [shortWs(t.workspace), t.modelUsed, ctx, t.resolvedIsolation === "worktree" ? "wt" : ""].filter(Boolean).join(" · ");
-                return `
-                  <div class="item">
-                    <div class="item-main">
-                      <div class="item-line"><span class="pill ${pCls(t.status)}">${esc(t.status)}</span><span class="pill p-gray">${esc(t.slot)}</span><span>${esc(t.title)}</span></div>
-                      <div class="item-sub">${esc(meta)}</div>
-                    </div>
-                  </div>`;
-              })
-              .join("");
-
-      renderTopBar();
     }
 
+    /* ---------- Render: Context Mode ---------- */
     function renderCtx(state) {
-      ctxState = state;
-      const s = state.settings;
+      if (!state) return;
+      lastCtx = state;
+      const s = state.settings || {};
       const tel = state.telemetry || {};
+      const paused = Boolean(s.paused);
+
+      const pill = document.getElementById("ctx-status-pill");
+      pill.textContent = paused ? "PAUSED" : "ACTIVE";
+      pill.className = "status-pill " + (paused ? "amber" : "green");
+
+      const master = document.getElementById("sw-ctx-master");
+      master.classList.toggle("on", !paused);
+      master.setAttribute("aria-checked", paused ? "false" : "true");
+
+      const savedPct = Number(tel.savedPct || 0);
+      document.getElementById("ctx-ring").innerHTML = `
+        ${ringSvg(savedPct, savedPct > 0 ? "var(--green)" : "var(--dim)", 36)}
+        <div class="ctx-ring-val"><b>${savedPct}%</b><span>Đã nén</span></div>`;
+      document.getElementById("ctx-stats").innerHTML = `
+        <div class="ctx-stat"><b>${tel.totalSources || 0}</b><span>sources</span></div>
+        <div class="ctx-stat"><b>${tel.totalChunks || 0}</b><span>chunks</span></div>`;
 
       const cutoffSel = document.getElementById("ctx-cutoff");
-      if (![...cutoffSel.options].some((o) => Number(o.value) === s.cutoffBytes)) {
+      if (![...cutoffSel.options].some((o) => Number(o.value) === Number(s.cutoffBytes))) {
         const opt = document.createElement("option");
         opt.value = String(s.cutoffBytes);
-        opt.textContent = fmtBytes(s.cutoffBytes);
+        opt.textContent = s.cutoffBytes ? fmtBytes(s.cutoffBytes) : "Off";
         cutoffSel.appendChild(opt);
       }
       cutoffSel.value = String(s.cutoffBytes);
 
       const autoSel = document.getElementById("ctx-autoidx");
-      if (![...autoSel.options].some((o) => Number(o.value) === s.maxAutoIndexBytes)) {
+      if (![...autoSel.options].some((o) => Number(o.value) === Number(s.maxAutoIndexBytes))) {
         const opt = document.createElement("option");
         opt.value = String(s.maxAutoIndexBytes);
-        opt.textContent = fmtBytes(s.maxAutoIndexBytes);
+        opt.textContent = s.maxAutoIndexBytes ? fmtBytes(s.maxAutoIndexBytes) : "Off";
         autoSel.appendChild(opt);
       }
       autoSel.value = String(s.maxAutoIndexBytes);
 
-      document.getElementById("ctx-shell").checked = Boolean(s.overwriteShell);
+      const shellSw = document.getElementById("sw-shell");
+      shellSw.classList.toggle("on", Boolean(s.overwriteShell));
+      shellSw.setAttribute("aria-checked", s.overwriteShell ? "true" : "false");
 
-      const exemptSet = new Set(s.exemptCategories || []);
-      document.getElementById("ctx-exempt-row").innerHTML =
-        `<span style="font-size:10.5px;color:var(--dim);flex-shrink:0;">Skip:</span>` +
-        (state.categories || Object.keys(CAT_LABELS))
-          .map((cat) => {
-            const on = exemptSet.has(cat);
-            return `<button class="chip-btn ${on ? "on" : ""}" onclick="toggleCtxCategory('${esc(cat)}')">${esc(CAT_LABELS[cat] || cat)}</button>`;
-          })
-          .join("");
+      const exempt = new Set(s.exemptCategories || []);
+      const cats = state.categories || Object.keys(CAT_LABELS);
+      document.getElementById("ctx-skip-row").innerHTML = cats
+        .map((cat) => {
+          const on = exempt.has(cat);
+          return `<button class="chip ${on ? "on" : ""}" data-cat="${esc(cat)}">${esc(CAT_LABELS[cat] || cat)}</button>`;
+        })
+        .join("");
 
       const sources = tel.recentSources || [];
-      document.getElementById("tab-ctx-sources").textContent = `Sources (${tel.totalSources || sources.length})`;
-      document.getElementById("drawer-ctx-sources").innerHTML =
-        sources.length === 0
-          ? `<div class="empty">Chưa có source nào được index.</div>`
-          : sources
-              .map(
-                (src) => `
-              <div class="item">
-                <div class="item-main">
-                  <div class="item-line"><span class="pill p-gray">${esc(src.kind || "file")}</span><span>${esc(src.label)}</span></div>
-                  <div class="item-sub">${fmtBytes(src.bytes_total)} · ${src.chunk_count || 0} chunks</div>
+      document.getElementById("ctx-sources").innerHTML = sources.length === 0
+        ? `<div class="empty">Chưa có source nào được index.</div>`
+        : sources
+            .map((src) => `
+              <div class="source-item">
+                <div class="source-main">
+                  <div class="source-line">
+                    <span class="kind-pill">${esc(src.kind || "file")}</span>
+                    <span class="source-label" title="${esc(src.label || "")}">${esc(src.label || "")}</span>
+                  </div>
+                  <div class="source-meta">${fmtBytes(src.bytes_total)} · ${src.chunk_count || 0} chunks</div>
                 </div>
-              </div>`
-              )
-              .join("");
+              </div>`)
+            .join("");
 
-      renderTopBar();
+      if (lastState) renderControls(lastState);
+      updateCtxQuickDot();
     }
 
-    async function loadAll(spin = false) {
-      const icon = document.getElementById("refresh-icon");
-      if (spin) icon.classList.add("spinning");
+    /* ---------- Network ---------- */
+    async function postJson(route, body) {
       try {
-        const [r1, r2] = await Promise.all([
-          apiFetch("./api/state"),
-          apiFetch("./api/ctx/state"),
-        ]);
-        if (r1.ok) renderTunnel(await r1.json());
-        if (r2.ok) renderCtx(await r2.json());
-      } finally {
-        if (spin) setTimeout(() => icon.classList.remove("spinning"), 300);
+        const res = await apiFetch(route, { method: "POST", body: JSON.stringify(body) });
+        let data = null;
+        try { data = await res.json(); } catch {}
+        const ok = res.ok && (!data || data.ok !== false);
+        if (!ok) showToast((data && data.error) || "Lỗi request");
+        return { ok, data };
+      } catch {
+        showToast("Lỗi kết nối");
+        return { ok: false, data: null };
       }
     }
 
-    async function toggleCurrentTab() {
-      if (currentView === "tunnel") {
-        if (!tunnelState) return;
-        const nextEnabled = !tunnelState.config.enabled;
-        const res = await apiFetch("./api/toggle", {
-          method: "POST",
-          body: JSON.stringify({ enabled: nextEnabled }),
-        });
-        if (res.ok) {
-          showToast(nextEnabled ? "Tunnel: ACTIVE" : "Tunnel: PAUSED");
-          await loadAll();
-        }
-      } else {
-        if (!ctxState) return;
-        const nextPaused = !ctxState.settings.paused;
-        const res = await apiFetch("./api/ctx/toggle", {
-          method: "POST",
-          body: JSON.stringify({ paused: nextPaused }),
-        });
-        if (res.ok) {
-          showToast(nextPaused ? "Context-Mode: PAUSED" : "Context-Mode: ACTIVE");
-          await loadAll();
-        }
+    async function loadAll(spin = false) {
+      if (loading) return;
+      loading = true;
+      const icon = document.getElementById("refresh-icon");
+      if (spin && icon) icon.classList.add("spinning");
+      try {
+        const [mon, rs, rc] = await Promise.all([
+          fetchMonitor(),
+          apiFetch("./api/state"),
+          apiFetch("./api/ctx/state"),
+        ]);
+        const [js, jc] = await Promise.all([
+          rs.ok ? rs.json() : null,
+          rc.ok ? rc.json() : null,
+        ]);
+        if (jc) renderCtx(jc);
+        if (mon) renderMonitor(mon);
+        if (js) renderControls(js);
+        updateCtxQuickDot();
+      } catch (e) {
+        console.warn("Dashboard refresh failed", e);
+      } finally {
+        loading = false;
+        if (spin && icon) setTimeout(() => icon.classList.remove("spinning"), 300);
       }
     }
 
     async function handleRefresh() {
-      if (currentView === "tunnel") {
-        const icon = document.getElementById("refresh-icon");
-        icon.classList.add("spinning");
-        try {
-          const res = await apiFetch("./api/models", {
-            method: "POST",
-            body: JSON.stringify({ refresh: true }),
-          });
-          if (res.ok) {
-            const d = await res.json();
-            showToast(`${(d.models || []).length} OpenCode models`);
-          }
-          await loadAll();
-        } finally {
-          setTimeout(() => icon.classList.remove("spinning"), 300);
-        }
-      } else {
-        await loadAll(true);
-        showToast("Context-Mode refreshed");
+      await loadAll(true);
+      showToast("Đã làm mới");
+    }
+
+    async function refreshTokens() {
+      await loadAll(true);
+      showToast("Đã làm mới token");
+    }
+
+    async function onConvChange() {
+      const sel = document.getElementById("conv-select");
+      selectedConv = sel.value || "";
+      localStorage.setItem("agy_dash_conv", selectedConv);
+      const mon = await fetchMonitor();
+      if (mon) {
+        renderMonitor(mon);
+        if (lastState) renderControls(lastState);
       }
     }
 
-    async function saveModelSettings() {
-      const primaryModel = document.getElementById("primary-model").value;
-      const fallbackModel = document.getElementById("fallback-model").value;
-      const allowPaidFallback = document.getElementById("allow-fallback").checked;
-      const maxSlots = Number(document.getElementById("max-slots").value);
-      const compactThreshold = Number(document.getElementById("compact-threshold").value);
+    /* ---------- Actions ---------- */
+    async function toggleTunnel() {
+      if (!lastState) return;
+      const next = !lastState.config.enabled;
+      const { ok } = await postJson("./api/toggle", { enabled: next });
+      if (ok) {
+        showToast(next ? "Tunnel: Bật" : "Tunnel: Tắt");
+        await loadAll();
+      }
+    }
 
-      const res = await apiFetch("./api/config", {
-        method: "POST",
-        body: JSON.stringify({
-          primaryModel,
-          fallbackModel,
-          allowPaidFallback,
-          maxSlots,
-          compactThreshold,
-        }),
-      });
-      if (res.ok) {
-        showToast(`Saved: ${primaryModel.split("/").pop()}`);
+    async function toggleSlots() {
+      if (!lastState) return;
+      const next = lastState.config.maxSlots === 2 ? 1 : 2;
+      const { ok } = await postJson("./api/config", { maxSlots: next });
+      if (ok) {
+        showToast("Slot: " + next);
+        await loadAll();
+      }
+    }
+
+    async function togglePaidFallback() {
+      if (!lastState) return;
+      const next = !lastState.config.allowPaidFallback;
+      const { ok } = await postJson("./api/config", { allowPaidFallback: next });
+      if (ok) {
+        showToast(next ? "Paid Fallback: Bật" : "Paid Fallback: Tắt");
+        await loadAll();
+      }
+    }
+
+    async function toggleCtxMaster() {
+      if (!lastCtx) return;
+      const nextPaused = !lastCtx.settings.paused;
+      const { ok } = await postJson("./api/ctx/toggle", { paused: nextPaused });
+      if (ok) {
+        showToast(nextPaused ? "Context Mode: PAUSED" : "Context Mode: ACTIVE");
+        await loadAll();
+      }
+    }
+
+    async function toggleCtxShell() {
+      if (!lastCtx) return;
+      const next = !lastCtx.settings.overwriteShell;
+      const { ok } = await postJson("./api/ctx/config", { overwriteShell: next });
+      if (ok) {
+        showToast("Shell: " + (next ? "Bật" : "Tắt"));
         await loadAll();
       }
     }
@@ -769,53 +1182,108 @@
     async function saveCtxConfig() {
       const cutoffBytes = Number(document.getElementById("ctx-cutoff").value);
       const maxAutoIndexBytes = Number(document.getElementById("ctx-autoidx").value);
-      const overwriteShell = document.getElementById("ctx-shell").checked;
-      const res = await apiFetch("./api/ctx/config", {
-        method: "POST",
-        body: JSON.stringify({ cutoffBytes, maxAutoIndexBytes, overwriteShell }),
-      });
-      if (res.ok) {
-        showToast("Context-Mode saved");
+      const overwriteShell = lastCtx ? Boolean(lastCtx.settings.overwriteShell) : true;
+      const { ok } = await postJson("./api/ctx/config", { cutoffBytes, maxAutoIndexBytes, overwriteShell });
+      if (ok) {
+        showToast("Context Mode đã lưu");
         await loadAll();
       }
     }
 
     async function toggleCtxCategory(cat) {
-      const res = await apiFetch("./api/ctx/config", {
-        method: "POST",
-        body: JSON.stringify({ toggleCategory: cat }),
-      });
-      if (res.ok) {
-        showToast(`Toggled ${CAT_LABELS[cat] || cat}`);
+      const { ok } = await postJson("./api/ctx/config", { toggleCategory: cat });
+      if (ok) {
+        showToast("Skip: " + (CAT_LABELS[cat] || cat));
         await loadAll();
       }
     }
 
-    async function clearCooldown() {
-      const res = await apiFetch("./api/clear-cooldown", {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      if (res.ok) {
-        showToast("Cleared 429 cooldown");
+    async function toggleModelDrawer() {
+      modelDrawerOpen = !modelDrawerOpen;
+      document.getElementById("model-drawer").classList.toggle("hidden", !modelDrawerOpen);
+    }
+
+    async function saveModelSettings() {
+      const primaryModel = document.getElementById("sel-primary").value;
+      const fallbackModel = document.getElementById("sel-fallback").value;
+      if (!primaryModel) return;
+      const { ok } = await postJson("./api/config", { primaryModel, fallbackModel });
+      if (ok) {
+        showToast("Model đã lưu: " + shortModel(primaryModel));
+        await loadAll();
+      }
+    }
+
+    async function refreshModels() {
+      try {
+        const res = await apiFetch("./api/models?refresh=1");
+        if (res.ok) {
+          const d = await res.json();
+          showToast(`${(d.models || []).length} OpenCode models`);
+        }
+      } catch {
+        showToast("Lỗi làm mới model");
+      }
+      await loadAll();
+    }
+
+    async function clearCooldown(model) {
+      const { ok } = await postJson("./api/clear-cooldown", { model });
+      if (ok) {
+        showToast("Đã xoá cooldown");
         await loadAll();
       }
     }
 
     async function resetSession(workspace, slot, model) {
-      const res = await apiFetch("./api/reset-session", {
-        method: "POST",
-        body: JSON.stringify({ workspace, slot, model }),
-      });
-      if (res.ok) {
-        showToast(`Reset ${slot}`);
+      const { ok } = await postJson("./api/reset-session", { workspace, slot, model });
+      if (ok) {
+        showToast("Đã reset session " + slot);
         await loadAll();
       }
     }
 
+    /* ---------- Event delegation for dynamic cards ---------- */
+    function onSlotsClick(e) {
+      const btn = e.target.closest("[data-act]");
+      if (!btn || btn.disabled) return;
+      const slotId = btn.dataset.slot;
+      const slot = ((lastMonitor && lastMonitor.slots) || []).find((s) => s.id === slotId);
+      if (!slot) return;
+      const act = btn.dataset.act;
+      if (act === "clear-cooldown") {
+        clearCooldown(slot.model);
+      } else if (act === "reset") {
+        const workspace = (slot.lastTask && slot.lastTask.workspace) || (lastMonitor.agy && lastMonitor.agy.workspace) || "";
+        resetSession(workspace, slot.id === "fallback" ? "s1" : slot.id, slot.model);
+      } else if (act === "expand") {
+        if (expandedSlots.has(slotId)) expandedSlots.delete(slotId);
+        else expandedSlots.add(slotId);
+        if (lastMonitor) renderSlots(lastMonitor);
+      }
+    }
+
+    function onCtxSkipClick(e) {
+      const btn = e.target.closest("[data-cat]");
+      if (!btn) return;
+      toggleCtxCategory(btn.dataset.cat);
+    }
+
+    /* ---------- Boot ---------- */
+    applyCompact();
     switchView(currentView);
+    document.getElementById("conv-select").addEventListener("change", onConvChange);
+    document.getElementById("sel-primary").addEventListener("change", saveModelSettings);
+    document.getElementById("sel-fallback").addEventListener("change", saveModelSettings);
+    document.getElementById("slots").addEventListener("click", onSlotsClick);
+    document.getElementById("ctx-skip-row").addEventListener("click", onCtxSkipClick);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) loadAll();
+    });
+    setInterval(() => {
+      if (document.visibilityState === "visible") loadAll();
+    }, 4000);
     loadAll();
-    setInterval(() => loadAll(false), 6000);
   </script>
 </body>
 </html>

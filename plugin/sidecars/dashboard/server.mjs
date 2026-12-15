@@ -18,6 +18,14 @@ const GLOBAL_DIR = process.env.TUNNEL_GLOBAL_DIR || path.join(HOME, ".mcp-tunnel
 const CONFIG_PATH = path.join(GLOBAL_DIR, "config.json");
 const QUOTA_PATH = path.join(GLOBAL_DIR, "quota-state.json");
 const INDEX_PATH = path.join(GLOBAL_DIR, "index.json");
+const AGY_DIR = process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(HOME, ".gemini", "antigravity-cli");
+const AGY_DB_PATH = path.join(AGY_DIR, "conversation_summaries.db");
+const AGY_BRAIN_DIR = path.join(AGY_DIR, "brain");
+const OPENCODE_DB_PATH =
+  process.env.OPENCODE_DB_PATH || path.join(HOME, ".local", "share", "opencode", "opencode.db");
+
+// mtime+size cache: filePath -> { mtimeMs, size, models }
+const agyTranscriptCache = new Map();
 
 // Context-Mode shared paths (same schema as plugins/context-mode)
 const CTX_DATA_ROOT = path.join(HOME, ".context-mode");
@@ -258,6 +266,520 @@ function loadRecentTasksAndSessions() {
   return { recentTasks, workspaceSessions };
 }
 
+function toInt(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function round1(value) {
+  return Math.round(value * 10) / 10;
+}
+
+function parseAgyTranscript(filePath) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    agyTranscriptCache.delete(filePath);
+    return null;
+  }
+  const cached = agyTranscriptCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.models;
+  }
+
+  const models = {};
+  try {
+    const text = fs.readFileSync(filePath, "utf8");
+    for (const line of text.split("\n")) {
+      if (!line.includes('"PLANNER_RESPONSE"')) continue;
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!row || row.type !== "PLANNER_RESPONSE") continue;
+      const model =
+        typeof row.model === "string" && row.model.trim() ? row.model.trim() : "unknown";
+      const uncached = toInt(row.input_tokens);
+      const cacheRead = toInt(row.cache_read_tokens);
+      const output = toInt(row.output_tokens);
+      const m = models[model] || (models[model] = { input: 0, cache: 0, output: 0, reasoning: 0, calls: 0 });
+      m.input += uncached + cacheRead;
+      m.cache += cacheRead;
+      m.output += output;
+      m.calls += 1;
+    }
+  } catch {
+    // Unreadable transcript: treat as empty and cache by stat
+  }
+  agyTranscriptCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, models });
+  return models;
+}
+
+function mergeModelStats(target, models) {
+  for (const [model, stats] of Object.entries(models || {})) {
+    const t =
+      target[model] || (target[model] = { input: 0, cache: 0, output: 0, reasoning: 0, calls: 0 });
+    t.input += toInt(stats.input);
+    t.cache += toInt(stats.cache);
+    t.output += toInt(stats.output);
+    t.reasoning += toInt(stats.reasoning);
+    t.calls += toInt(stats.calls);
+  }
+}
+
+function sumModelStats(models) {
+  const total = { input: 0, cache: 0, output: 0, reasoning: 0, calls: 0 };
+  for (const m of Object.values(models || {})) {
+    total.input += toInt(m.input);
+    total.cache += toInt(m.cache);
+    total.output += toInt(m.output);
+    total.reasoning += toInt(m.reasoning);
+    total.calls += toInt(m.calls);
+  }
+  return total;
+}
+
+function modelsToRows(models, source) {
+  return Object.entries(models || {})
+    .map(([model, m]) => ({
+      model,
+      source,
+      input: toInt(m.input),
+      cache: toInt(m.cache),
+      output: toInt(m.output),
+      reasoning: toInt(m.reasoning),
+      calls: toInt(m.calls),
+    }))
+    .sort((a, b) => b.input + b.output - (a.input + a.output) || a.model.localeCompare(b.model));
+}
+
+function sortAndTotal(rows) {
+  const sorted = rows.sort(
+    (a, b) => b.input + b.output - (a.input + a.output) || a.model.localeCompare(b.model)
+  );
+  const total = { input: 0, cache: 0, output: 0, reasoning: 0, calls: 0 };
+  for (const r of sorted) {
+    total.input += toInt(r.input);
+    total.cache += toInt(r.cache);
+    total.output += toInt(r.output);
+    total.reasoning += toInt(r.reasoning);
+    total.calls += toInt(r.calls);
+  }
+  return { rows: sorted, total };
+}
+
+function loadAgyConversations() {
+  let db;
+  try {
+    if (!fs.existsSync(AGY_DB_PATH)) return [];
+    db = new DatabaseSync(AGY_DB_PATH, { readOnly: true, timeout: 1500 });
+    const rows = db
+      .prepare(
+        `SELECT conversation_id, title, preview, step_count, last_modified_time,
+                workspace_uris, status, parent_conversation_id, not_fully_idle
+         FROM conversation_summaries
+         WHERE COALESCE(parent_conversation_id, '') = ''
+         ORDER BY last_modified_time DESC
+         LIMIT 25`
+      )
+      .all();
+    return rows.map((row) => {
+      let workspace = null;
+      try {
+        const parsed = JSON.parse(row.workspace_uris || "[]");
+        if (Array.isArray(parsed) && typeof parsed[0] === "string") {
+          workspace = parsed[0].replace(/^file:\/\//, "");
+        }
+      } catch {
+        workspace = null;
+      }
+      const id = String(row.conversation_id || "");
+      const title =
+        String(row.title || "").trim() ||
+        String(row.preview || "").trim().slice(0, 48) ||
+        id.slice(0, 8);
+      const status =
+        row.status === "CASCADE_RUN_STATUS_RUNNING" || toInt(row.not_fully_idle) === 1
+          ? "running"
+          : "idle";
+      return {
+        id,
+        title,
+        workspace,
+        status,
+        stepCount: toInt(row.step_count),
+        lastModified: row.last_modified_time || null,
+      };
+    });
+  } catch {
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
+}
+
+function loadAllAgyModels() {
+  const totals = {};
+  try {
+    if (!fs.existsSync(AGY_BRAIN_DIR)) return totals;
+    const dirs = fs
+      .readdirSync(AGY_BRAIN_DIR, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .slice(0, 500);
+    for (const entry of dirs) {
+      const filePath = path.join(
+        AGY_BRAIN_DIR,
+        entry.name,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl"
+      );
+      if (!fs.existsSync(filePath)) continue;
+      const models = parseAgyTranscript(filePath);
+      if (models) mergeModelStats(totals, models);
+    }
+  } catch {}
+  return totals;
+}
+
+function loadOpenCodeTelemetry() {
+  const sessionById = new Map();
+  const sessionDirById = new Map();
+  const ctxBySession = new Map();
+  const modelTotals = {};
+  const perSessionRows = [];
+  let db;
+  try {
+    if (!fs.existsSync(OPENCODE_DB_PATH)) {
+      return { sessionById, ctxBySession, modelTotals, perSessionRows };
+    }
+    db = new DatabaseSync(OPENCODE_DB_PATH, { readOnly: true, timeout: 1500 });
+
+    const sessions = db
+      .prepare(
+        `SELECT id, directory, title, model, tokens_input, tokens_cache_read,
+                tokens_output, tokens_reasoning, time_busy, time_idle, time_updated
+         FROM session_v2
+         ORDER BY time_updated DESC
+         LIMIT 100`
+      )
+      .all();
+    for (const row of sessions) {
+      let model = "unknown";
+      try {
+        const parsed = JSON.parse(row.model || "{}");
+        model = parsed.providerID && parsed.id ? `${parsed.providerID}/${parsed.id}` : parsed.id || "unknown";
+      } catch {
+        model = "unknown";
+      }
+      sessionById.set(row.id, {
+        id: row.id,
+        directory: row.directory || null,
+        model,
+        tokensInput: toInt(row.tokens_input),
+        tokensCacheRead: toInt(row.tokens_cache_read),
+        tokensOutput: toInt(row.tokens_output),
+        tokensReasoning: toInt(row.tokens_reasoning),
+        timeUpdated: row.time_updated,
+      });
+    }
+
+    const dirs = db.prepare("SELECT id, directory FROM session_v2").all();
+    for (const row of dirs) sessionDirById.set(row.id, row.directory || null);
+
+    const grouped = db
+      .prepare(
+        `SELECT session_id,
+                COALESCE(json_extract(data, '$.model.providerID') || '/' || json_extract(data, '$.model.id'), 'opencode/unknown') AS mdl,
+                COUNT(*) AS calls,
+                COALESCE(SUM(CAST(json_extract(data, '$.tokens.input') AS INTEGER)), 0) AS inp,
+                COALESCE(SUM(CAST(json_extract(data, '$.tokens.cache.read') AS INTEGER)), 0) AS cr,
+                COALESCE(SUM(CAST(json_extract(data, '$.tokens.output') AS INTEGER)), 0) AS outp,
+                COALESCE(SUM(CAST(json_extract(data, '$.tokens.reasoning') AS INTEGER)), 0) AS reas
+         FROM session_message
+         WHERE type = 'assistant'
+         GROUP BY session_id, mdl`
+      )
+      .all();
+    for (const row of grouped) {
+      const mdl = row.mdl || "opencode/unknown";
+      const inp = toInt(row.inp);
+      const cr = toInt(row.cr);
+      const stats = { input: inp + cr, cache: cr, output: toInt(row.outp), reasoning: toInt(row.reas), calls: toInt(row.calls) };
+      mergeModelStats(modelTotals, { [mdl]: stats });
+      perSessionRows.push({ sessionId: row.session_id, model: mdl, ...stats });
+    }
+
+    const ctxRows = db
+      .prepare(
+        `SELECT session_id,
+                COALESCE(CAST(json_extract(data, '$.tokens.input') AS INTEGER), 0)
+                + COALESCE(CAST(json_extract(data, '$.tokens.cache.read') AS INTEGER), 0)
+                + COALESCE(CAST(json_extract(data, '$.tokens.output') AS INTEGER), 0)
+                + COALESCE(CAST(json_extract(data, '$.tokens.reasoning') AS INTEGER), 0) AS ctx_tokens
+         FROM session_message
+         WHERE type = 'assistant'
+         ORDER BY time_created DESC
+         LIMIT 200`
+      )
+      .all();
+    for (const row of ctxRows) {
+      if (!ctxBySession.has(row.session_id)) {
+        ctxBySession.set(row.session_id, toInt(row.ctx_tokens));
+      }
+    }
+  } catch {
+    // Missing/locked DB: leave whatever was loaded
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
+  return { sessionById, ctxBySession, modelTotals, perSessionRows, sessionDirById };
+}
+
+function findStickySessionId(slotId, model, preferredWs, workspaceSessions) {
+  const ordered = [
+    ...workspaceSessions.filter((e) => e.workspace === preferredWs),
+    ...workspaceSessions.filter((e) => e.workspace !== preferredWs),
+  ];
+  for (const entry of ordered) {
+    for (const rec of entry.sessions || []) {
+      if (rec.model === model && (!rec.slot || rec.slot === slotId || slotId === "fallback")) {
+        return rec.sessionId || null;
+      }
+      if (rec.key === `${slotId}::${model}`) return rec.sessionId || null;
+      if (
+        slotId === "fallback" &&
+        typeof rec.key === "string" &&
+        rec.key.startsWith("fallback::") &&
+        rec.key.endsWith(`::${model}`)
+      ) {
+        return rec.sessionId || null;
+      }
+    }
+  }
+  return null;
+}
+
+function buildMonitor(data = {}) {
+  const config = loadConfig();
+  const quota = loadQuotaState();
+  const { recentTasks, workspaceSessions } = loadRecentTasksAndSessions();
+
+  const conversations = loadAgyConversations();
+  const requestedId = typeof data.conversationId === "string" ? data.conversationId.trim() : "";
+  const selectedConversationId =
+    (requestedId && conversations.some((c) => c.id === requestedId) ? requestedId : null) ||
+    conversations[0]?.id ||
+    null;
+  const selected = conversations.find((c) => c.id === selectedConversationId) || null;
+
+  const agyAllModels = loadAllAgyModels();
+  const agyConvModels = {};
+  if (selectedConversationId) {
+    const convTranscript = path.join(
+      AGY_BRAIN_DIR,
+      selectedConversationId,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl"
+    );
+    const models = parseAgyTranscript(convTranscript);
+    if (models) mergeModelStats(agyConvModels, models);
+  }
+  const agyAllTotal = sumModelStats(agyAllModels);
+  const agyConvTotal = sumModelStats(agyConvModels);
+
+  const oc = loadOpenCodeTelemetry();
+  const selectedWorkspace = selected?.workspace || null;
+  const normalizeDir = (p) => (typeof p === "string" ? p.replace(/\/+$/, "") : p);
+  const selectedWsNorm = normalizeDir(selectedWorkspace);
+
+  const ocConvModels = {};
+  if (selectedWsNorm) {
+    for (const row of oc.perSessionRows) {
+      if (normalizeDir(oc.sessionDirById?.get(row.sessionId)) !== selectedWsNorm) continue;
+      const stats = { input: row.input, cache: row.cache, output: row.output, reasoning: row.reasoning, calls: row.calls };
+      mergeModelStats(ocConvModels, { [row.model]: stats });
+    }
+  }
+
+  const conversationTokens = sortAndTotal([
+    ...modelsToRows(agyConvModels, "antigravity"),
+    ...modelsToRows(ocConvModels, "opencode"),
+  ]);
+  const opencodeTokens = sortAndTotal(modelsToRows(oc.modelTotals, "opencode"));
+  const allBySource = {};
+  for (const row of modelsToRows(agyAllModels, "antigravity")) {
+    allBySource[`antigravity::${row.model}`] = row;
+  }
+  for (const row of modelsToRows(oc.modelTotals, "opencode")) {
+    allBySource[`opencode::${row.model}`] = row;
+  }
+  const allTokens = sortAndTotal(Object.values(allBySource));
+
+  const hasTunnelData = (ws) =>
+    Boolean(
+      ws &&
+        (recentTasks.some((t) => t.workspace === ws) ||
+          workspaceSessions.some((s) => s.workspace === ws))
+    );
+  const preferredWorkspace =
+    (selectedWorkspace && hasTunnelData(selectedWorkspace) ? selectedWorkspace : null) ||
+    recentTasks[0]?.workspace ||
+    workspaceSessions[0]?.workspace ||
+    selectedWorkspace ||
+    null;
+
+  const primaryModel = config.modelChain[0] || "unknown";
+  const primaryCooldown = quota.active[primaryModel] || null;
+
+  const cooldownFields = (model) => {
+    const cd = model ? quota.active[model] : null;
+    if (!cd) return { cooldownUntil: null, cooldownMinLeft: 0 };
+    const untilMs = Date.parse(cd.until);
+    return {
+      cooldownUntil: cd.until || null,
+      cooldownMinLeft: Number.isFinite(untilMs)
+        ? Math.max(0, round1((untilMs - Date.now()) / 60000))
+        : 0,
+    };
+  };
+
+  const cachePctFor = (sessionId) => {
+    if (!sessionId) return null;
+    const row = oc.sessionById.get(sessionId);
+    if (!row) return null;
+    const denom = row.tokensInput + row.tokensCacheRead;
+    return denom > 0 ? round1((row.tokensCacheRead / denom) * 100) : 0;
+  };
+
+  const contextPctFor = (contextTokens) => {
+    const limit = config.contextLimit || 200000;
+    return Math.min(100, round1((contextTokens / limit) * 100));
+  };
+
+  const toLastTask = (t) =>
+    t
+      ? {
+          taskId: t.taskId,
+          title: t.title,
+          round: t.round,
+          status: t.status,
+          updatedAt: t.updatedAt,
+          workspace: t.workspace,
+        }
+      : null;
+
+  const buildSlot = (slotId, index, label, role) => {
+    const slotTasks = recentTasks.filter((t) => (t.slot || "s1") === slotId);
+    const runningTask = slotTasks.find((t) => t.status === "running_support") || null;
+    const lastTask = slotTasks[0] || null;
+    const activeCount = runningTask ? 1 : 0;
+    const chosen = runningTask || lastTask;
+    const model = chosen?.modelUsed || config.modelChain[0] || "unknown";
+    const ws = chosen?.workspace || preferredWorkspace;
+    const sessionId =
+      chosen?.sessionId ||
+      findStickySessionId(slotId, model, ws, workspaceSessions);
+    const contextTokens =
+      toInt(chosen?.contextTokens) ||
+      (sessionId ? toInt(oc.ctxBySession.get(sessionId)) : 0);
+    return {
+      index,
+      id: slotId,
+      label,
+      role,
+      activeCount,
+      status: activeCount > 0 ? "running" : "idle",
+      model,
+      sessionId,
+      contextTokens,
+      contextLimit: config.contextLimit || 200000,
+      contextPct: contextPctFor(contextTokens),
+      cachePct: cachePctFor(sessionId),
+      ...cooldownFields(model),
+      lastTask: toLastTask(lastTask),
+    };
+  };
+
+  const s1 = buildSlot("s1", 1, "OPENCODE · S1", "shared");
+  const s2 = {
+    ...buildSlot("s2", 2, "OPENCODE · S2", "worktree"),
+    enabled: config.maxSlots >= 2,
+    throttled: Boolean(primaryCooldown),
+  };
+  const slots = [s1, s2];
+
+  const fallbackModel = config.modelChain[1] || null;
+  if (fallbackModel) {
+    const hasStickyFallback = workspaceSessions.some((entry) =>
+      (entry.sessions || []).some(
+        (rec) =>
+          rec.model === fallbackModel ||
+          rec.key === `s1::${fallbackModel}` ||
+          rec.key === `fallback::${fallbackModel}`
+      )
+    );
+    if (hasStickyFallback || primaryCooldown) {
+      const sessionId = findStickySessionId("fallback", fallbackModel, preferredWorkspace, workspaceSessions);
+      const contextTokens = sessionId ? toInt(oc.ctxBySession.get(sessionId)) : 0;
+      const shortModel = fallbackModel.split("/").filter(Boolean).pop() || fallbackModel;
+      slots.push({
+        index: 3,
+        id: "fallback",
+        label: `FALLBACK · ${shortModel}`,
+        role: "fallback",
+        activeCount: 0,
+        status: "idle",
+        model: fallbackModel,
+        sessionId,
+        contextTokens,
+        contextLimit: config.contextLimit || 200000,
+        contextPct: contextPctFor(contextTokens),
+        cachePct: cachePctFor(sessionId),
+        ...cooldownFields(fallbackModel),
+        lastTask: toLastTask(recentTasks.find((t) => t.modelUsed === fallbackModel) || null),
+      });
+    }
+  }
+
+  const runningConvs = conversations.filter((c) => c.status === "running").length;
+
+  return {
+    ok: true,
+    serverTime: new Date().toISOString(),
+    conversations,
+    selectedConversationId,
+    agy: {
+      status: runningConvs > 0 ? "running" : "idle",
+      activeCount: runningConvs,
+      conversationTitle: selected?.title || null,
+      workspace: selectedWorkspace,
+      stepCount: selected?.stepCount ?? 0,
+      lastModified: selected?.lastModified || null,
+      convCachePct: agyConvTotal.input > 0 ? round1((agyConvTotal.cache / agyConvTotal.input) * 100) : 0,
+      allCachePct: agyAllTotal.input > 0 ? round1((agyAllTotal.cache / agyAllTotal.input) * 100) : 0,
+      convTokensIn: agyConvTotal.input,
+      convTokensCache: agyConvTotal.cache,
+      convTokensOut: agyConvTotal.output,
+      convCalls: agyConvTotal.calls,
+    },
+    slots,
+    tokens: {
+      conversation: conversationTokens,
+      opencode: opencodeTokens,
+      all: allTokens,
+    },
+  };
+}
+
 function getRenderedHtml() {
   return fs.readFileSync(HTML_FILE, "utf8");
 }
@@ -373,6 +895,10 @@ async function handleRoute(route, data = {}) {
       workspaceSessions,
       serverTime: new Date().toISOString(),
     };
+  }
+
+  if (route === "/api/monitor") {
+    return buildMonitor(data);
   }
 
   if (route === "/api/models") {
@@ -535,6 +1061,7 @@ const isSidecarEnv = Boolean(
 
 const ROUTES = [
   "/api/state",
+  "/api/monitor",
   "/api/models",
   "/api/toggle",
   "/api/config",
