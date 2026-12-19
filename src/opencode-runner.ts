@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { loadLiveConfig } from "./config.js";
 import {
@@ -78,6 +79,78 @@ function buildSpawnEnv(opencodeBin: string): NodeJS.ProcessEnv {
       .filter(Boolean)
       .join(":"),
   };
+}
+
+type SqliteDbCtor = new (
+  dbPath: string,
+  opts?: { readOnly?: boolean; timeout?: number }
+) => {
+  prepare(sql: string): {
+    get(...args: unknown[]): Record<string, unknown> | undefined;
+  };
+  close(): void;
+};
+
+let sqliteDbCtorPromise: Promise<SqliteDbCtor | null> | undefined;
+
+function loadSqliteDbCtor(): Promise<SqliteDbCtor | null> {
+  if (!sqliteDbCtorPromise) {
+    sqliteDbCtorPromise = import("node:sqlite")
+      .then(
+        (mod) =>
+          (mod as unknown as { DatabaseSync?: SqliteDbCtor }).DatabaseSync ??
+          null
+      )
+      .catch(() => null);
+  }
+  return sqliteDbCtorPromise;
+}
+
+// Latest DB activity for a session; undefined when DB/sqlite is unavailable (fail open).
+export async function getOpencodeSessionLastUpdatedMs(
+  sessionId?: string
+): Promise<number | undefined> {
+  const sid = sessionId?.trim();
+  if (!sid) return undefined;
+
+  const dbPath =
+    process.env.OPENCODE_DB_PATH ||
+    path.join(os.homedir(), ".local", "share", "opencode", "opencode.db");
+  if (!fs.existsSync(dbPath)) return undefined;
+
+  const DatabaseSync = await loadSqliteDbCtor();
+  if (!DatabaseSync) return undefined;
+
+  let db: InstanceType<SqliteDbCtor> | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true, timeout: 1000 });
+    const row = db
+      .prepare(
+        `SELECT MAX(t) AS last_ts FROM (
+          SELECT time_updated AS t FROM session_v2 WHERE id = ?
+          UNION ALL
+          SELECT MAX(time_updated) AS t FROM session_part WHERE session_id = ?
+        )`
+      )
+      .get(sid, sid);
+    const raw = row?.last_ts;
+    const ts =
+      typeof raw === "number"
+        ? raw
+        : typeof raw === "bigint"
+          ? Number(raw)
+          : typeof raw === "string"
+            ? Number(raw)
+            : NaN;
+    if (!Number.isFinite(ts) || ts <= 0) return undefined;
+    return ts < 1e12 ? ts * 1000 : ts;
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
 }
 
 export function extractJsonEventInfo(line: string): {
@@ -811,6 +884,7 @@ export class OpencodeRunner {
         env: buildSpawnEnv(live.opencodeBin),
         stdio: ["ignore", "pipe", "pipe"],
       });
+      const runStartedAt = Date.now();
 
       // Record PID and active model in state
       void this.store
@@ -830,6 +904,7 @@ export class OpencodeRunner {
       let stderrText = "";
       let capturedSessionId: string | undefined;
       let lastContextTokens: number | undefined;
+      let closed = false;
       const textChunks: string[] = [];
       const errorMessages: string[] = [];
       let timedOut = false;
@@ -863,13 +938,43 @@ export class OpencodeRunner {
         }, 5000);
       };
 
-      const resetIdleTimer = () => {
+      const checkIdleTimeout = async () => {
+        if (timedOut) return;
+        const idleMs = live.idleTimeoutSec * 1000;
+        const activeSessionId = capturedSessionId ?? params.sessionId;
+        const dbLastTs = await getOpencodeSessionLastUpdatedMs(activeSessionId);
+        if (timedOut || closed) return;
+        const now = Date.now();
+        if (
+          dbLastTs !== undefined &&
+          dbLastTs >= runStartedAt &&
+          now - dbLastTs < idleMs
+        ) {
+          const remainingMs = Math.max(
+            500,
+            Math.min(idleMs, idleMs - (now - dbLastTs))
+          );
+          if (!closed) {
+            logStream.write(
+              `[watchdog] stdout quiet, but opencode.db session ${activeSessionId} updated ${Math.round((now - dbLastTs) / 1000)}s ago — extending idle timer.\n`
+            );
+          }
+          scheduleIdleTimer(remainingMs);
+          return;
+        }
+        triggerTimeout("idle");
+      };
+
+      const scheduleIdleTimer = (delayMs = live.idleTimeoutSec * 1000) => {
         if (timedOut) return;
         if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(
-          () => triggerTimeout("idle"),
-          live.idleTimeoutSec * 1000
-        );
+        idleTimer = setTimeout(() => {
+          void checkIdleTimeout();
+        }, delayMs);
+      };
+
+      const resetIdleTimer = () => {
+        scheduleIdleTimer();
       };
 
       const processLine = (line: string) => {
@@ -915,6 +1020,7 @@ export class OpencodeRunner {
 
       child.on("error", (err) => {
         clearAllTimers();
+        closed = true;
         logStream.write(`[spawn-error] ${err.message}\n`);
         logStream.end();
         resolve({
@@ -934,6 +1040,7 @@ export class OpencodeRunner {
         if (stdoutBuffer.trim()) {
           processLine(stdoutBuffer);
         }
+        closed = true;
         logStream.end();
         resolve({
           exitCode: code,

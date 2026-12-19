@@ -4,6 +4,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -887,6 +888,87 @@ setTimeout(() => {}, 60_000);
     assert.match(state.lastError ?? "", /stalled.*1s/i);
     assert.ok(elapsedMs < 6_000, `Expected stall kill <6s, got ${elapsedMs}ms`);
   } finally {
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+test("idle watchdog extends timer when opencode.db session_part.time_updated advances during silent reasoning", async () => {
+  const ws = await makeTempDir("tunnel-ws-idle-db-");
+  const globalDir = await makeTempDir("tunnel-global-idle-db-");
+  const dbPath = path.join(globalDir, "opencode.db");
+  const mockBin = path.join(globalDir, "mock-db-alive.mjs");
+  const prevDbPath = process.env.OPENCODE_DB_PATH;
+
+  const mockScript = `#!/usr/bin/env node
+import { DatabaseSync } from "node:sqlite";
+console.log(JSON.stringify({ type: "step_start", sessionID: "ses_db_alive" }));
+const dbPath = process.env.OPENCODE_DB_PATH;
+const tick = setInterval(() => {
+  try {
+    const db = new DatabaseSync(dbPath, { timeout: 1000 });
+    db.prepare("UPDATE session_part SET time_updated = ? WHERE session_id = ?").run(Date.now(), "ses_db_alive");
+    db.close();
+  } catch {}
+}, 300);
+setTimeout(() => {
+  clearInterval(tick);
+  console.log(JSON.stringify({ type: "text", sessionID: "ses_db_alive", part: { text: "done after reasoning\\n" } }));
+  process.exit(0);
+}, 2000);
+`;
+
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE session_v2 (id TEXT, time_updated INTEGER)");
+    db.exec("CREATE TABLE session_part (session_id TEXT, time_updated INTEGER)");
+    db.prepare("INSERT INTO session_v2 (id, time_updated) VALUES (?, ?)").run(
+      "ses_db_alive",
+      Date.now() - 60_000
+    );
+    db.prepare(
+      "INSERT INTO session_part (session_id, time_updated) VALUES (?, ?)"
+    ).run("ses_db_alive", Date.now());
+    db.close();
+
+    process.env.OPENCODE_DB_PATH = dbPath;
+    await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+    const config: TunnelConfig = {
+      ...makeConfig(globalDir, mockBin),
+      idleTimeoutSec: 1,
+      turnTimeoutSec: 15,
+    };
+    const store = new TunnelStore(config);
+    const runner = new OpencodeRunner(config, store);
+
+    const task = await store.createTask({
+      workspace: ws,
+      title: "Silent reasoning with DB liveness",
+      content: "### Goal\n- Verify watchdog extends while opencode.db advances",
+    });
+
+    await runner.dispatchInBackground({ taskId: task.taskId, workspace: ws });
+    const { matched, state } = await store.waitForState(
+      task.taskId,
+      ws,
+      (s) => s.status !== "running_support",
+      10_000
+    );
+
+    assert.equal(matched, true);
+    assert.equal(state.status, "waiting_review");
+    assert.equal(state.sessionId, "ses_db_alive");
+    const logText = await fsp.readFile(state.logPath, "utf8");
+    assert.match(
+      logText,
+      /\[watchdog\] stdout quiet, but opencode\.db session ses_db_alive/
+    );
+  } finally {
+    if (prevDbPath === undefined) {
+      delete process.env.OPENCODE_DB_PATH;
+    } else {
+      process.env.OPENCODE_DB_PATH = prevDbPath;
+    }
     await fsp.rm(ws, { recursive: true, force: true });
     await fsp.rm(globalDir, { recursive: true, force: true });
   }
