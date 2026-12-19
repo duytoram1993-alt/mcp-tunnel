@@ -69,6 +69,19 @@ Only after passing Step 0, call `tunnel_create_task` with:
 - <what NOT to touch or break>
 ```
 
+**Contract-Only & Round 2+ Delta Brief (Concise without any token cap):**
+- **Never impose a hard token limit** — always write full detail for what the worker cannot guess (exact IDs/exports, exact UI/Vietnamese strings, math/edge cases, obscure schemas, or brand-new UI translated from a user screenshot).
+- **Do NOT paste redundant boilerplate/pseudo-code** when the target file already has an equivalent pattern: point to it as `Mirror <exactElementId/functionName>` (e.g., `mirror chkAllDo markup/style`). **Anchor Guard (Risk)**: NEVER write a vague *"mirror existing style"* without naming the exact element ID or function name — files with mixed patterns will cause the worker to copy the wrong block.
+- **Round 2 / Round 3 on the same open task** (warm sticky session already knows Round 1 context & constraints): skip repeating Round 1 background/unchanged constraints and use the compact **Delta Brief**:
+
+```markdown
+### Delta (Round N)
+- `<relative/path>` (`<anchor/fn>`): <contract, exact IDs/labels/edge cases; use `Mirror <exactAnchor>` instead of pasting code>
+### Verify
+- `<cmd>`: <exact new assertions>
+### Constraints (omit if unchanged from Round 1)
+```
+
 ### 2. Trigger DeepSeek in Background
 Call `tunnel_send_ok(task_id, workspace, summary?)` (English summary).
 - `mcp-tunnel` automatically runs `opencode run --auto` in the background, prioritizing `opencode/deepseek-v4.1-flash-free` and falling back to `deepseek/deepseek-flash` if rate-limited (429/quota).

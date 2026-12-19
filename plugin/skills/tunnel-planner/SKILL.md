@@ -42,11 +42,12 @@ Before routing any slice to OpenCode via `mcp-tunnel`, verify all 4 gates:
 
 For any medium-to-large task, break work into **Atomic Slices**:
 - **Right-sizing**: Smallest unit that has its own verification command and can be approved/rejected independently by Neon. Fold tiny config/helper tweaks into the slice that needs them.
-- **Specify what the worker cannot guess**:
+- **Specify what the worker cannot guess (Contract-Only, NO hard token cap)**:
   - Exact relative file paths (`src/foo.ts`, `src/test/foo.test.ts`)
-  - Exact exported names, types, function signatures, and edge-case expectations
+  - Exact exported names, IDs, types, function signatures, UI strings, formulas, and edge-case expectations (write as much detail as needed for brand-new UI from screenshots or tricky algorithms)
   - Exact verification command (`npm test`, `npx tsc --noEmit`, etc.)
-  - Explicit "Do NOT touch" constraints
+  - Explicit "Do NOT touch" constraints (in Round 2+ on the same task, omit constraints unchanged from Round 1)
+  - Avoid pasting boilerplate HTML/CSS/JS that already exists in the file: use `Mirror <exactElementId/functionName>` instead — **always name the exact anchor** (never vague *"mirror existing style"*, which risks mimicking the wrong pattern in mixed files)
 
 ### Slice Plan Format (Keep Concise)
 ```text
