@@ -13,6 +13,6 @@
   6. **Dashboard đang `PAUSED`**, MCP không khả dụng, hoặc OpenCode vừa timeout (`180s idle / 600s max`) / kết quả thiếu chính xác *(không gửi lại nguyên spec cũ — cắt nhỏ phạm vi hơn hoặc Neon tự xử lý)*.
 - **Quy tắc thực thi bắt buộc khi giao qua `mcp-tunnel_hub`:**
   - Mọi trao đổi với OpenCode (spec, feedback, summary) luôn viết bằng **tiếng Anh ngắn gọn** để tối ưu token.
-  - Sau `tunnel_send_ok`: đẩy việc chờ xuống nền (`mcp-tunnel --wait`, 0 token polling) và làm song song việc độc lập không xung đột file; luôn kiểm chứng **2 tầng (Spec Compliance + Diff/Test thật)** trước khi duyệt/chốt.
+  - Sau `tunnel_send_ok`: đẩy việc chờ xuống nền (`mcp-tunnel --wait`, 0 token polling) và làm song song việc độc lập không xung đột file; luôn kiểm chứng **2 tầng (Spec Compliance + Diff/Test thật)** trước khi duyệt/chốt — mọi `Risks:` thực sự từ OpenCode phải được kiểm chứng/sửa ngay hoặc tóm lại 1 dòng cuối cho người dùng.
   - **Bắt buộc báo ngay cho người dùng khi xảy ra fallback model tính phí:** Mỗi khi kết quả `--wait` / `tunnel_wait_reply` có `fallback_reason` khác rỗng (hoặc `model_used` khác model Primary miễn phí), Neon **phải ghi rõ 1 dòng cảnh báo cho người dùng** trong câu trả lời (tên model fallback đã chạy + lý do / giờ hết cooldown bản free).
   - Mặc định chạy **1 slot (`s1`)**; chỉ mở song song `s2` khi `s1` đang bận, việc thứ 2 **độc lập 100%** (≥ 1–2 phút), và model free không cooldown 429 (`mcp-tunnel` tự cách ly `s2` bằng persistent worktree nếu có sửa code).
