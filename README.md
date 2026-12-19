@@ -66,8 +66,9 @@ Chạy được ở cả 2 chế độ từ cùng 1 server ([plugin/sidecars/das
 - **Sticky Workspace Session**: Lưu phiên theo từng cặp `(workspace, slot, model)` tại `<workspace>/.tunnel/.state/sessions.json` giúp tái sử dụng OpenCode session đang ấm cache (đạt prompt cache hit rất cao). Model free và model fallback giữ session tách biệt.
 - **Proactive Auto-Compact**: Đọc số token thực tế từ sự kiện `step_finish` của OpenCode. Khi context đạt **`>= 75%`** của `TUNNEL_CONTEXT_LIMIT` (mặc định `150,000 / 200,000` tokens), `mcp-tunnel` gọi ngầm `opencode api session.compact` ngay sau khi hoàn tất lượt mà không chặn Neon.
 
-### 5. Smart 2-Tier Watchdog & Background Wait (`--wait`)
-- **2-Tier Watchdog**: Thay vì timeout cứng dễ cắt ngang lúc model đang sửa file, `mcp-tunnel` áp dụng **`TUNNEL_IDLE_TIMEOUT_SEC=180`** (tự reset mỗi khi có output mới, chỉ kill sớm nếu đứng im hoàn toàn) kết hợp trần tổng **`TUNNEL_TURN_TIMEOUT_SEC=600`**.
+### 5. Smart 2-Tier Watchdog, 60s Wrap-Up Steer & Background Wait (`--wait`)
+- **2-Tier Watchdog + SQLite Liveness**: Áp dụng **`TUNNEL_IDLE_TIMEOUT_SEC=180`** (tự reset khi có output mới **và** kiểm tra trực tiếp `time_updated` theo đúng `sessionId` trong `opencode.db` bằng `node:sqlite` để không kill nhầm khi model suy luận dài) kết hợp trần tổng **`TUNNEL_TURN_TIMEOUT_SEC=600`**.
+- **60s Graceful Wrap-Up Countdown (`TUNNEL_WRAPUP_LEAD_SEC=60`)**: Khi còn **60 giây** trước trần `turnTimeoutSec`, `mcp-tunnel` tự gọi `opencode api session.synthetic (delivery: "steer", resume: false)` nhắc DeepSeek dừng mở việc mới, giữ file sạch và viết ngay bàn giao **`CHECKPOINT:`** (`tunnel_append_md` → `tunnel_send_ok`) để Neon nối tiếp Round kế tiếp hoặc chốt luôn — tránh mất công và lãng phí token. Dashboard cũng hiện đồng hồ đếm ngược live trên card slot (`⏱ 7m42s` → `⚠ bàn giao 48s`).
 - **0-Token Background Wait**: Sau `tunnel_send_ok`, Neon có thể chạy ngầm:
   ```bash
   node /path/to/mcp-tunnel/dist/index.js --wait <task_id> --workspace <ws> --timeout 600
@@ -236,7 +237,8 @@ Xem hướng dẫn tự cài đặt đầy đủ cho OpenCode tại **[INSTALL_O
 | `TUNNEL_FREE_COOLDOWN_MINUTES` | `30` | Thời gian (phút) tạm bỏ qua model free sau khi dính lỗi quota `429` |
 | `TUNNEL_MAX_ROUNDS` | `5` | Số vòng trao đổi tối đa cho 1 task |
 | `TUNNEL_TURN_TIMEOUT_SEC` | `600` | Trần timeout tổng tối đa (giây) cho 1 lượt `opencode run` |
-| `TUNNEL_IDLE_TIMEOUT_SEC` | `180` | Idle/stall timeout (giây): tự reset khi có output mới; chỉ kill sớm nếu đứng im hoàn toàn |
+| `TUNNEL_WRAPUP_LEAD_SEC` | `60` | Đếm ngược trước trần (giây) để gửi `session.synthetic` (`steer`) nhắc DeepSeek viết bàn giao `CHECKPOINT:` (`0` để tắt) |
+| `TUNNEL_IDLE_TIMEOUT_SEC` | `180` | Idle/stall timeout (giây): tự reset khi có output mới hoặc `opencode.db` `time_updated` của `sessionId` vẫn đang tăng |
 | `TUNNEL_MAX_SLOTS` | `2` | Số slot song song tối đa (`1` hoặc `2`; tự hạ về `1` khi model free cooldown `429`) |
 | `TUNNEL_CONTEXT_LIMIT` | `200000` | Giới hạn context window (tokens) của model support |
 | `TUNNEL_COMPACT_THRESHOLD` | `0.75` | Ngưỡng tỉ lệ context (`0.1`–`0.99`) tự kích hoạt `session.compact` ngầm |

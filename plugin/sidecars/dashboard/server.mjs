@@ -239,6 +239,9 @@ function loadRecentTasksAndSessions() {
       contextUsagePct: live.lastContextUsagePct ?? null,
       compactionTriggered: Boolean(live.compactionTriggered),
       pidAlive: isPidAlive(live.activeRun?.pid),
+      startedAt: live.activeRun?.startedAt || null,
+      deadlineAt: live.activeRun?.deadlineAt || null,
+      wrapUpSentAt: live.activeRun?.wrapUpSentAt || null,
       lastError: live.lastError || null,
       updatedAt: live.updatedAt,
     });
@@ -691,6 +694,15 @@ function buildMonitor(data = {}) {
     const contextTokens =
       toInt(chosen?.contextTokens) ||
       (sessionId ? toInt(oc.ctxBySession.get(sessionId)) : 0);
+    const deadlineMs = runningTask?.deadlineAt
+      ? Date.parse(runningTask.deadlineAt)
+      : runningTask?.startedAt
+        ? Date.parse(runningTask.startedAt) + (config.turnTimeoutSec || 600) * 1000
+        : NaN;
+    const remainingSec =
+      runningTask && Number.isFinite(deadlineMs)
+        ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000))
+        : null;
     return {
       index,
       id: slotId,
@@ -701,6 +713,8 @@ function buildMonitor(data = {}) {
       model,
       isFallback: Boolean(primaryModel && model && model !== primaryModel),
       sessionId,
+      remainingSec,
+      wrapUpSent: Boolean(runningTask?.wrapUpSentAt),
       contextTokens,
       contextLimit: config.contextLimit || 200000,
       contextPct: contextPctFor(contextTokens),

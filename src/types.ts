@@ -35,6 +35,8 @@ export interface ActiveRunInfo {
   mdSizeBeforeRun: number;
   slot?: TunnelSlot;
   executionCwd?: string;
+  deadlineAt?: string;
+  wrapUpSentAt?: string;
 }
 
 export interface TaskState {
@@ -125,6 +127,7 @@ export interface TunnelConfig {
   globalStateDir: string;
   contextLimit: number;
   compactThreshold: number;
+  wrapUpLeadSec: number;
 }
 
 export interface RuntimeConfigOverrides {
@@ -139,5 +142,6 @@ export interface RuntimeConfigOverrides {
   opencodeBin?: string;
   contextLimit?: number;
   compactThreshold?: number;
+  wrapUpLeadSec?: number;
   updatedAt?: string;
 }

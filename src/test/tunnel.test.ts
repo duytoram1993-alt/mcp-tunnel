@@ -45,6 +45,7 @@ function makeConfig(globalStateDir: string, opencodeBin: string): TunnelConfig {
     globalStateDir,
     contextLimit: 200_000,
     compactThreshold: 0.75,
+    wrapUpLeadSec: 0,
   };
 }
 
@@ -969,6 +970,82 @@ setTimeout(() => {
     } else {
       process.env.OPENCODE_DB_PATH = prevDbPath;
     }
+    await fsp.rm(ws, { recursive: true, force: true });
+    await fsp.rm(globalDir, { recursive: true, force: true });
+  }
+});
+
+test("wrap-up timer sends session.synthetic steer before turnTimeoutSec so worker hands off cleanly", async () => {
+  const ws = await makeTempDir("tunnel-ws-wrapup-");
+  const globalDir = await makeTempDir("tunnel-global-wrapup-");
+  const markerPath = path.join(globalDir, "wrapup-marker.json");
+  const mockBin = path.join(globalDir, "mock-wrapup.mjs");
+
+  const mockScript = `#!/usr/bin/env node
+import fs from "node:fs";
+const marker = ${JSON.stringify(markerPath)};
+if (process.argv[2] === "api" && process.argv[3] === "session.synthetic") {
+  const params = process.argv.slice(4);
+  let sessionId = "";
+  let payload = {};
+  for (let i = 0; i < params.length; i++) {
+    if (params[i] === "--param" && params[i + 1]?.startsWith("sessionID=")) {
+      sessionId = params[i + 1].slice("sessionID=".length);
+    } else if (params[i] === "-d" && params[i + 1]) {
+      payload = JSON.parse(params[i + 1]);
+    }
+  }
+  fs.writeFileSync(marker, JSON.stringify({ sessionId, payload }));
+  process.exit(0);
+}
+console.log(JSON.stringify({ type: "step_start", sessionID: "ses_wrap_1" }));
+const iv = setInterval(() => {
+  if (fs.existsSync(marker)) {
+    clearInterval(iv);
+    console.log(JSON.stringify({ type: "text", sessionID: "ses_wrap_1", part: { text: "CHECKPOINT: wrapped up cleanly\\n" } }));
+    process.exit(0);
+  }
+}, 100);
+`;
+
+  try {
+    await fsp.writeFile(mockBin, mockScript, { mode: 0o755 });
+    const config: TunnelConfig = {
+      ...makeConfig(globalDir, mockBin),
+      turnTimeoutSec: 3,
+      wrapUpLeadSec: 2,
+      idleTimeoutSec: 10,
+    };
+    const store = new TunnelStore(config);
+    const runner = new OpencodeRunner(config, store);
+
+    const task = await store.createTask({
+      workspace: ws,
+      title: "Wrap-up steer handoff",
+      content: "### Goal\n- Verify wrap-up steer before hard timeout",
+    });
+
+    await runner.dispatchInBackground({ taskId: task.taskId, workspace: ws });
+    const { matched, state } = await store.waitForState(
+      task.taskId,
+      ws,
+      (s) => s.status !== "running_support",
+      10_000
+    );
+
+    assert.equal(matched, true);
+    assert.equal(state.status, "waiting_review");
+    assert.equal(state.sessionId, "ses_wrap_1");
+
+    const marker = JSON.parse(
+      await fsp.readFile(markerPath, "utf8")
+    ) as { sessionId: string; payload: Record<string, unknown> };
+    assert.equal(marker.sessionId, "ses_wrap_1");
+    assert.equal(marker.payload.delivery, "steer");
+    assert.equal(marker.payload.resume, false);
+    assert.match(String(marker.payload.text), /TIME LIMIT WARNING/);
+    assert.match(String(marker.payload.text), /CHECKPOINT:/);
+  } finally {
     await fsp.rm(ws, { recursive: true, force: true });
     await fsp.rm(globalDir, { recursive: true, force: true });
   }

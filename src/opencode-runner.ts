@@ -237,6 +237,18 @@ export function extractJsonEventInfo(line: string): {
   }
 }
 
+export function buildWrapUpSteerText(
+  task: Pick<TaskState, "taskId" | "round">,
+  remainingSec: number
+): string {
+  return (
+    `[TIME LIMIT WARNING: ~${remainingSec}s remaining before hard timeout for task "${task.taskId}" Round ${task.round}] ` +
+    `STOP starting new work immediately. Leave files in a clean, syntactically valid state, then call \`tunnel_append_md\` with a concise English checkpoint report ` +
+    `(### Summary, ### Changed Files, ### Verification, ### Review Notes — stating what is done, what remains for the next round, "- Skipped: ...", and "- Risks: ...") ` +
+    `and call \`tunnel_send_ok\` with summary starting with "CHECKPOINT:" so Neon can continue in the next round or finish directly without losing progress.`
+  );
+}
+
 export function buildDeepseekPrompt(
   task: TaskState,
   note?: string,
@@ -895,6 +907,9 @@ export class OpencodeRunner {
                 ...s.activeRun,
                 pid: child.pid,
                 model: params.model,
+                deadlineAt: new Date(
+                  runStartedAt + live.turnTimeoutSec * 1000
+                ).toISOString(),
               }
             : undefined,
         }))
@@ -911,14 +926,17 @@ export class OpencodeRunner {
       let timeoutReason: "idle" | "total" | undefined;
       let idleTimer: NodeJS.Timeout | undefined;
       let totalTimer: NodeJS.Timeout | undefined;
+      let wrapUpTimer: NodeJS.Timeout | undefined;
       let forceKillTimer: NodeJS.Timeout | undefined;
 
       const clearAllTimers = () => {
         if (idleTimer) clearTimeout(idleTimer);
         if (totalTimer) clearTimeout(totalTimer);
+        if (wrapUpTimer) clearTimeout(wrapUpTimer);
         if (forceKillTimer) clearTimeout(forceKillTimer);
         idleTimer = undefined;
         totalTimer = undefined;
+        wrapUpTimer = undefined;
         forceKillTimer = undefined;
       };
 
@@ -928,8 +946,10 @@ export class OpencodeRunner {
         timeoutReason = reason;
         if (idleTimer) clearTimeout(idleTimer);
         if (totalTimer) clearTimeout(totalTimer);
+        if (wrapUpTimer) clearTimeout(wrapUpTimer);
         idleTimer = undefined;
         totalTimer = undefined;
+        wrapUpTimer = undefined;
         child.kill("SIGTERM");
         forceKillTimer = setTimeout(() => {
           if (isPidAlive(child.pid)) {
@@ -1018,6 +1038,46 @@ export class OpencodeRunner {
         live.turnTimeoutSec * 1000
       );
 
+      const triggerWrapUp = async () => {
+        if (timedOut || closed) return;
+        const activeSessionId = capturedSessionId ?? params.sessionId;
+        if (!activeSessionId) {
+          if (!closed) {
+            logStream.write(
+              `[watchdog] ${live.wrapUpLeadSec}s remaining before turnTimeoutSec, but no sessionId captured yet — skipping wrap-up steer.\n`
+            );
+          }
+          return;
+        }
+        if (!closed) {
+          logStream.write(
+            `[watchdog] ${live.wrapUpLeadSec}s remaining before turnTimeoutSec — sending wrap-up steer to session ${activeSessionId}.\n`
+          );
+        }
+        void this.store
+          .updateTask(params.task.taskId, params.task.workspace, (s) => ({
+            ...s,
+            activeRun: s.activeRun
+              ? { ...s.activeRun, wrapUpSentAt: new Date().toISOString() }
+              : undefined,
+          }))
+          .catch(() => {});
+        await this.sendWrapUpSteer(
+          activeSessionId,
+          live.wrapUpLeadSec,
+          params.task,
+          params.task.logPath
+        );
+      };
+
+      if (live.wrapUpLeadSec > 0 && live.turnTimeoutSec > live.wrapUpLeadSec) {
+        const wrapUpDelayMs =
+          (live.turnTimeoutSec - live.wrapUpLeadSec) * 1000;
+        wrapUpTimer = setTimeout(() => {
+          void triggerWrapUp();
+        }, wrapUpDelayMs);
+      }
+
       child.on("error", (err) => {
         clearAllTimers();
         closed = true;
@@ -1052,6 +1112,80 @@ export class OpencodeRunner {
           stderr: stderrText,
           lastContextTokens,
         });
+      });
+    });
+  }
+
+  public async sendWrapUpSteer(
+    sessionId: string,
+    remainingSec: number,
+    task: TaskState,
+    logPath?: string
+  ): Promise<boolean> {
+    if (!sessionId?.trim()) return false;
+
+    const args = [
+      "api",
+      "session.synthetic",
+      "--param",
+      `sessionID=${sessionId}`,
+      "-d",
+      JSON.stringify({
+        text: buildWrapUpSteerText(task, remainingSec),
+        description: `mcp-tunnel ${remainingSec}s wrap-up warning`,
+        delivery: "steer",
+        resume: false,
+      }),
+    ];
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      let stderr = "";
+
+      const finish = (ok: boolean, detail: string) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (logPath) {
+          const line = `\n[WRAPUP] session=${sessionId} remaining=${remainingSec}s ok=${ok} at=${new Date().toISOString()} ${detail}\n`;
+          void this.appendLog(logPath, line).catch(() => {});
+        }
+        resolve(ok);
+      };
+
+      let child: ChildProcess;
+      try {
+        const bin = this.getLiveConfig().opencodeBin;
+        child = spawn(bin, args, {
+          env: buildSpawnEnv(bin),
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      } catch (err) {
+        finish(false, `spawn-error: ${(err as Error).message}`);
+        return;
+      }
+
+      child.stdout?.resume();
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+
+      timer = setTimeout(() => {
+        child.kill("SIGTERM");
+        finish(false, "timeout after 15s");
+      }, 15_000);
+
+      child.on("error", (err) => {
+        finish(false, `spawn-error: ${err.message}`);
+      });
+
+      child.on("close", (code) => {
+        const trimmed = stderr.trim();
+        finish(
+          code === 0,
+          `exit=${code}${trimmed ? ` stderr=${trimmed.slice(0, 300)}` : ""}`
+        );
       });
     });
   }

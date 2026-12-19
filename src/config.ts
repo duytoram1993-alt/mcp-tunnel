@@ -150,6 +150,13 @@ function applyOverrides(
       ? fileCfg.opencodeBin.trim()
       : base.opencodeBin;
 
+  const wrapUpLeadSec =
+    fileCfg.wrapUpLeadSec !== undefined &&
+    Number.isFinite(Number(fileCfg.wrapUpLeadSec)) &&
+    Number(fileCfg.wrapUpLeadSec) >= 0
+      ? Math.floor(Number(fileCfg.wrapUpLeadSec))
+      : base.wrapUpLeadSec;
+
   return {
     ...base,
     enabled,
@@ -162,6 +169,7 @@ function applyOverrides(
     maxSlots,
     contextLimit,
     compactThreshold,
+    wrapUpLeadSec,
     opencodeBin,
   };
 }
@@ -204,6 +212,7 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
   const envCompactThreshold = Number(
     process.env.TUNNEL_COMPACT_THRESHOLD ?? 0.75
   );
+  const envWrapUpLead = Number(process.env.TUNNEL_WRAPUP_LEAD_SEC ?? 60);
 
   const envBase: TunnelConfig = {
     role,
@@ -242,6 +251,10 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): TunnelConfig
       envCompactThreshold <= 0.99
         ? envCompactThreshold
         : 0.75,
+    wrapUpLeadSec:
+      Number.isFinite(envWrapUpLead) && envWrapUpLead >= 0
+        ? Math.floor(envWrapUpLead)
+        : 60,
   };
 
   // Live ~/.mcp-tunnel/config.json overrides env defaults so UI changes take effect immediately

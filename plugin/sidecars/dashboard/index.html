@@ -840,10 +840,23 @@
             statusText = "error";
             statusCls = "amber";
           } else if (active || slot.status === "running") {
-            statusText = slot.lastTask && slot.lastTask.status && slot.lastTask.status !== "running_support"
-              ? slot.lastTask.status
-              : "running";
-            statusCls = "green";
+            const rem = slot.remainingSec;
+            if (rem !== null && rem !== undefined && Number.isFinite(Number(rem))) {
+              const s = Math.max(0, Math.floor(Number(rem)));
+              const mm = Math.floor(s / 60);
+              const ss = String(s % 60).padStart(2, "0");
+              const tLbl = mm > 0 ? `${mm}m${ss}s` : `${s}s`;
+              if (slot.wrapUpSent || s <= 60) {
+                statusText = `⚠ bàn giao ${tLbl}`;
+                statusCls = "amber";
+              } else {
+                statusText = `⏱ ${tLbl}`;
+                statusCls = "green";
+              }
+            } else {
+              statusText = "running";
+              statusCls = "green";
+            }
           } else if (slot.lastTask && slot.lastTask.status) {
             statusText = slot.lastTask.status;
             statusCls = "dim";

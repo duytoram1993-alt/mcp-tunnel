@@ -97,6 +97,7 @@ When the background `--wait` notification arrives, inspect the returned JSON (`d
 2. **Stage 2 — Code Quality & Fresh Verification**: Inspect edge cases/type safety, and confirm fresh passing build/test output (for `s2` worktree tasks, run `apply_slot` first, then run the full test suite on the main workspace to verify integration).
 3. **Mandatory Fallback Alert to User**: Whenever `fallback_reason` is non-empty (or `model_used` fell back from the free primary model), ALWAYS include a clear 1-line warning in your visible reply to the user stating the fallback `model_used` and the cooldown reason/expiry (so the user never gets surprised by paid fallback usage).
 
+- **If `summary` starts with `CHECKPOINT:`** (60s graceful wrap-up before `turnTimeoutSec`): inspect the partial progress in `delta_markdown` and `git diff`; either append Round N+1 (`tunnel_append_md` → `tunnel_send_ok`) for the remaining items on the same warm session, or finish the small remainder directly on Neon and `close` without wasting work.
 - **If timed out or inaccurate**: do NOT retry the same broad brief — split into smaller slices or finish the tricky part directly on Neon.
 - **If small revisions needed**:
   1. Call `tunnel_append_md(task_id, workspace, content)` with concise English review feedback.
